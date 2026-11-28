@@ -11,10 +11,11 @@ import {
   formatIDR,
   formatDateTime,
   formatPlateNumber,
+  formatVehicleType,
   DEFAULT_SETTINGS,
 } from '@/lib/storage';
 import { UserAccount, VehicleType, ParkingSettings, ParkingRecord, PaymentMethod } from '@/lib/types';
-import { Car, Bike, CheckCircle2, History, Banknote, Sparkles, AlertCircle, QrCode, X, Eye } from 'lucide-react';
+import { Car, Bike, Truck, UtensilsCrossed, CheckCircle2, History, Banknote, Sparkles, AlertCircle, QrCode, X, Eye } from 'lucide-react';
 
 function CheckinContent() {
   const router = useRouter();
@@ -105,7 +106,22 @@ function CheckinContent() {
   }, [user]);
 
   // Current fee based on vehicle type
-  const currentFee = vehicleType === 'mobil' ? settings.car_fee : settings.bike_fee;
+  const getFeeForType = (type: VehicleType) => {
+    switch (type) {
+      case 'mobil':
+        return settings.car_fee;
+      case 'motor':
+        return settings.bike_fee;
+      case 'box':
+        return settings.box_fee || 30000;
+      case 'foodtruck':
+        return settings.foodtruck_fee || 50000;
+      default:
+        return settings.car_fee;
+    }
+  };
+
+  const currentFee = getFeeForType(vehicleType);
 
   // Personal metrics for the attendant
   const myTotalCash = myRecords
@@ -170,22 +186,22 @@ function CheckinContent() {
       />
 
       <main className="flex-1 max-w-xl w-full mx-auto p-4 flex flex-col justify-start">
-        {/* Vehicle Type Selector (Jika admin atau akun bebas) */}
-        <div className="grid grid-cols-2 gap-2 mb-4 bg-slate-900/80 p-1.5 rounded-2xl border border-slate-800">
+        {/* Vehicle Type Selector (Mobil, Motor, Mobil Box, Food Truck) */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4 bg-slate-900/80 p-1.5 rounded-2xl border border-slate-800">
           <button
             type="button"
             onClick={() => {
               setVehicleType('mobil');
               inputRef.current?.focus();
             }}
-            className={`py-3 px-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            className={`py-2.5 px-2 rounded-xl font-bold text-xs flex flex-col sm:flex-row items-center justify-center gap-1.5 transition-all cursor-pointer ${
               vehicleType === 'mobil'
                 ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30 ring-1 ring-emerald-400'
                 : 'text-slate-400 hover:text-white hover:bg-slate-800'
             }`}
           >
-            <Car className="w-4 h-4" />
-            <span>Mobil ({formatIDR(settings.car_fee)})</span>
+            <Car className="w-4 h-4 shrink-0" />
+            <span className="truncate">Mobil ({formatIDR(settings.car_fee)})</span>
           </button>
 
           <button
@@ -194,14 +210,46 @@ function CheckinContent() {
               setVehicleType('motor');
               inputRef.current?.focus();
             }}
-            className={`py-3 px-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            className={`py-2.5 px-2 rounded-xl font-bold text-xs flex flex-col sm:flex-row items-center justify-center gap-1.5 transition-all cursor-pointer ${
               vehicleType === 'motor'
                 ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30 ring-1 ring-blue-400'
                 : 'text-slate-400 hover:text-white hover:bg-slate-800'
             }`}
           >
-            <Bike className="w-4 h-4" />
-            <span>Motor ({formatIDR(settings.bike_fee)})</span>
+            <Bike className="w-4 h-4 shrink-0" />
+            <span className="truncate">Motor ({formatIDR(settings.bike_fee)})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setVehicleType('box');
+              inputRef.current?.focus();
+            }}
+            className={`py-2.5 px-2 rounded-xl font-bold text-xs flex flex-col sm:flex-row items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              vehicleType === 'box'
+                ? 'bg-amber-600 text-white shadow-lg shadow-amber-600/30 ring-1 ring-amber-400'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800'
+            }`}
+          >
+            <Truck className="w-4 h-4 shrink-0" />
+            <span className="truncate">Box/Barang ({formatIDR(settings.box_fee || 30000)})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setVehicleType('foodtruck');
+              inputRef.current?.focus();
+            }}
+            className={`py-2.5 px-2 rounded-xl font-bold text-xs flex flex-col sm:flex-row items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              vehicleType === 'foodtruck'
+                ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/30 ring-1 ring-purple-400'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800'
+            }`}
+          >
+            <UtensilsCrossed className="w-4 h-4 shrink-0" />
+            <span className="truncate">Food Truck ({formatIDR(settings.foodtruck_fee || 50000)})</span>
           </button>
         </div>
 
@@ -228,7 +276,7 @@ function CheckinContent() {
                   {lastSubmitted.plate_number}
                 </div>
                 <div className="text-[11px] text-emerald-300/80">
-                  {lastSubmitted.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'} &bull; {formatIDR(lastSubmitted.fee)}
+                  {formatVehicleType(lastSubmitted.vehicle_type)} &bull; {formatIDR(lastSubmitted.fee)}
                 </div>
               </div>
             </div>
@@ -409,7 +457,7 @@ function CheckinContent() {
                     <div>
                       <div className="font-bold text-white tracking-wider">{r.plate_number}</div>
                       <div className="text-[10px] text-slate-400">
-                        {r.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'} &bull; {formatDateTime(r.entry_time)}
+                        {formatVehicleType(r.vehicle_type)} &bull; {formatDateTime(r.entry_time)}
                       </div>
                     </div>
                     <div className="text-right">

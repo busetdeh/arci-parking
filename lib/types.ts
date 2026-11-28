@@ -8,7 +8,7 @@ export interface UserAccount {
   role: Role;
 }
 
-export type VehicleType = 'mobil' | 'motor';
+export type VehicleType = 'mobil' | 'motor' | 'box' | 'foodtruck';
 export type ParkingStatus = 'PARKED' | 'EXITED';
 export type PaymentMethod = 'CASH' | 'QRIS';
 
@@ -29,6 +29,8 @@ export interface ParkingRecord {
 export interface ParkingSettings {
   car_fee: number;
   bike_fee: number;
+  box_fee: number;
+  foodtruck_fee: number;
   event_name: string;
   updated_at: number;
 }
@@ -42,8 +44,12 @@ export interface SummaryStats {
   qrisRevenue: number;
   carRevenue: number;
   bikeRevenue: number;
+  boxRevenue: number;
+  foodtruckRevenue: number;
   carCount: number;
   bikeCount: number;
+  boxCount: number;
+  foodtruckCount: number;
 }
 
 export type ActionType = 'CHECK_IN' | 'CHECK_OUT' | 'EMERGENCY_EXIT' | 'LOGIN';

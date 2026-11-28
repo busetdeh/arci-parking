@@ -11,10 +11,11 @@ import {
   emergencyPayAndExit,
   formatIDR,
   formatDateTime,
+  formatVehicleType,
   DEFAULT_SETTINGS,
 } from '@/lib/storage';
 import { UserAccount, ParkingRecord, ParkingSettings, VehicleType, PaymentMethod } from '@/lib/types';
-import { Search, LogOut, CheckCircle2, Car, Bike, AlertTriangle, Clock, PlusCircle, X, QrCode, Banknote } from 'lucide-react';
+import { Search, LogOut, CheckCircle2, Car, Bike, Truck, UtensilsCrossed, AlertTriangle, Clock, PlusCircle, X, QrCode, Banknote } from 'lucide-react';
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -125,11 +126,25 @@ export default function CheckoutPage() {
     });
   };
 
+  const getEmergencyFee = (type: VehicleType) => {
+    switch (type) {
+      case 'motor':
+        return settings.bike_fee;
+      case 'box':
+        return settings.box_fee ?? 30000;
+      case 'foodtruck':
+        return settings.foodtruck_fee ?? 50000;
+      case 'mobil':
+      default:
+        return settings.car_fee;
+    }
+  };
+
   const handleEmergencySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!emergencyPlate.trim()) return;
 
-    const fee = emergencyType === 'mobil' ? settings.car_fee : settings.bike_fee;
+    const fee = getEmergencyFee(emergencyType);
     const created = await emergencyPayAndExit({
       plate_number: emergencyPlate,
       vehicle_type: emergencyType,
@@ -169,7 +184,7 @@ export default function CheckoutPage() {
                   {lastExited.plate_number}
                 </div>
                 <div className="text-[11px] text-amber-300/80">
-                  {lastExited.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'} &bull; Sudah Terverifikasi
+                  {formatVehicleType(lastExited.vehicle_type)} &bull; Sudah Terverifikasi
                 </div>
               </div>
             </div>
@@ -243,7 +258,7 @@ export default function CheckoutPage() {
                     <span>Perhatian: Plat Ini Sudah Berstatus KELUAR!</span>
                   </div>
                   <div className="text-lg font-black text-white tracking-wider mb-1">
-                    {matchedAlreadyExited.plate_number} ({matchedAlreadyExited.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'})
+                    {matchedAlreadyExited.plate_number} ({formatVehicleType(matchedAlreadyExited.vehicle_type)})
                   </div>
                   <div className="text-[11px] text-red-300/90 flex items-center gap-1.5">
                     <Clock className="w-3.5 h-3.5" />
@@ -289,11 +304,18 @@ export default function CheckoutPage() {
                       className={`text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 ${
                         record.vehicle_type === 'mobil'
                           ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                          : 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
+                          : record.vehicle_type === 'motor'
+                          ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
+                          : record.vehicle_type === 'box'
+                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                          : 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
                       }`}
                     >
-                      {record.vehicle_type === 'mobil' ? <Car className="w-3 h-3" /> : <Bike className="w-3 h-3" />}
-                      {record.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'}
+                      {record.vehicle_type === 'mobil' && <Car className="w-3 h-3" />}
+                      {record.vehicle_type === 'motor' && <Bike className="w-3 h-3" />}
+                      {record.vehicle_type === 'box' && <Truck className="w-3 h-3" />}
+                      {record.vehicle_type === 'foodtruck' && <UtensilsCrossed className="w-3 h-3" />}
+                      {formatVehicleType(record.vehicle_type)}
                     </span>
                   </div>
 
@@ -406,24 +428,50 @@ export default function CheckoutPage() {
                   <button
                     type="button"
                     onClick={() => setEmergencyType('mobil')}
-                    className={`py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
+                    className={`py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
                       emergencyType === 'mobil'
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-slate-800 text-slate-400'
+                        ? 'bg-emerald-600 text-white shadow-md'
+                        : 'bg-slate-800 text-slate-400 hover:text-white'
                     }`}
                   >
-                    <Car className="w-4 h-4" /> Mobil ({formatIDR(settings.car_fee)})
+                    <Car className="w-4 h-4 shrink-0" />
+                    <span>Mobil ({formatIDR(settings.car_fee)})</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setEmergencyType('motor')}
-                    className={`py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
+                    className={`py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
                       emergencyType === 'motor'
-                        ? 'bg-blue-600 text-white'
-                        : 'bg-slate-800 text-slate-400'
+                        ? 'bg-blue-600 text-white shadow-md'
+                        : 'bg-slate-800 text-slate-400 hover:text-white'
                     }`}
                   >
-                    <Bike className="w-4 h-4" /> Motor ({formatIDR(settings.bike_fee)})
+                    <Bike className="w-4 h-4 shrink-0" />
+                    <span>Motor ({formatIDR(settings.bike_fee)})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEmergencyType('box')}
+                    className={`py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                      emergencyType === 'box'
+                        ? 'bg-amber-600 text-white shadow-md'
+                        : 'bg-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Truck className="w-4 h-4 shrink-0" />
+                    <span>Box ({formatIDR(settings.box_fee ?? 30000)})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEmergencyType('foodtruck')}
+                    className={`py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                      emergencyType === 'foodtruck'
+                        ? 'bg-purple-600 text-white shadow-md'
+                        : 'bg-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <UtensilsCrossed className="w-4 h-4 shrink-0" />
+                    <span>Food Truck ({formatIDR(settings.foodtruck_fee ?? 50000)})</span>
                   </button>
                 </div>
               </div>
@@ -436,7 +484,7 @@ export default function CheckoutPage() {
                       <QrCode className="w-4 h-4" /> QRIS ARCI POS
                     </span>
                     <span className="text-xs font-black text-white">
-                      Tagihan: {formatIDR(emergencyType === 'mobil' ? settings.car_fee : settings.bike_fee)}
+                      Tagihan: {formatIDR(getEmergencyFee(emergencyType))}
                     </span>
                   </div>
                   <div className="bg-white p-2 rounded-xl shadow-lg">

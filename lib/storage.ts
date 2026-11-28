@@ -30,6 +30,8 @@ export const DEFAULT_USERS: UserAccount[] = [
 export const DEFAULT_SETTINGS: ParkingSettings = {
   car_fee: 20000,
   bike_fee: 10000,
+  box_fee: 30000,
+  foodtruck_fee: 50000,
   event_name: 'Konser Musik 2026',
   updated_at: Date.now(),
 };
@@ -74,6 +76,22 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
     ]);
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
+  }
+}
+
+// Helper: format nama jenis kendaraan
+export function formatVehicleType(type: VehicleType): string {
+  switch (type) {
+    case 'mobil':
+      return 'Mobil';
+    case 'motor':
+      return 'Motor';
+    case 'box':
+      return 'Mobil Box';
+    case 'foodtruck':
+      return 'Food Truck';
+    default:
+      return type;
   }
 }
 
@@ -359,7 +377,7 @@ export async function createParkingRecord(params: {
     vehicle_type: params.vehicle_type,
     amount: params.fee,
     payment_method: method,
-    description: `Petugas ${params.entry_officer} input kendaraan ${cleanPlate} (${params.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'}) - ${formatIDR(params.fee)} [${method}]`,
+    description: `Petugas ${params.entry_officer} input kendaraan ${cleanPlate} (${formatVehicleType(params.vehicle_type)}) - ${formatIDR(params.fee)} [${method}]`,
   });
 
   // Simpan ke Firestore jika aktif
@@ -410,7 +428,7 @@ export async function checkoutParkingRecord(id: string, exit_officer: string): P
     plate_number: updated.plate_number,
     vehicle_type: updated.vehicle_type,
     amount: updated.fee,
-    description: `Petugas ${exit_officer} verifikasi keluar kendaraan ${updated.plate_number} (${updated.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'})`,
+    description: `Petugas ${exit_officer} verifikasi keluar kendaraan ${updated.plate_number} (${formatVehicleType(updated.vehicle_type)})`,
   });
 
   if (isFirebaseConfigured && db) {
@@ -474,7 +492,7 @@ export async function emergencyPayAndExit(params: {
     vehicle_type: params.vehicle_type,
     amount: params.fee,
     payment_method: method,
-    description: `Petugas ${params.exit_officer} tagih darurat di pintu keluar untuk ${cleanPlate} (${params.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'}) - ${formatIDR(params.fee)} [${method}]`,
+    description: `Petugas ${params.exit_officer} tagih darurat di pintu keluar untuk ${cleanPlate} (${formatVehicleType(params.vehicle_type)}) - ${formatIDR(params.fee)} [${method}]`,
   });
 
   if (isFirebaseConfigured && db) {
@@ -577,8 +595,12 @@ export function calculateSummaryStats(records: ParkingRecord[]): SummaryStats {
   let qrisRevenue = 0;
   let carRevenue = 0;
   let bikeRevenue = 0;
+  let boxRevenue = 0;
+  let foodtruckRevenue = 0;
   let carCount = 0;
   let bikeCount = 0;
+  let boxCount = 0;
+  let foodtruckCount = 0;
 
   for (const r of records) {
     if (r.status === 'PARKED') {
@@ -599,9 +621,15 @@ export function calculateSummaryStats(records: ParkingRecord[]): SummaryStats {
     if (r.vehicle_type === 'mobil') {
       carCount++;
       carRevenue += fee;
-    } else {
+    } else if (r.vehicle_type === 'motor') {
       bikeCount++;
       bikeRevenue += fee;
+    } else if (r.vehicle_type === 'box') {
+      boxCount++;
+      boxRevenue += fee;
+    } else if (r.vehicle_type === 'foodtruck') {
+      foodtruckCount++;
+      foodtruckRevenue += fee;
     }
   }
 
@@ -614,8 +642,12 @@ export function calculateSummaryStats(records: ParkingRecord[]): SummaryStats {
     qrisRevenue,
     carRevenue,
     bikeRevenue,
+    boxRevenue,
+    foodtruckRevenue,
     carCount,
     bikeCount,
+    boxCount,
+    foodtruckCount,
   };
 }
 
@@ -636,7 +668,7 @@ export function exportParkingsToCSV(records: ParkingRecord[], eventName = 'Event
   const rows = records.map(r => [
     `"${r.id}"`,
     `"${r.plate_number}"`,
-    `"${r.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'}"`,
+    `"${formatVehicleType(r.vehicle_type)}"`,
     r.fee,
     `"${r.payment_method}"`,
     `"${r.status === 'PARKED' ? 'Sedang Parkir' : 'Sudah Keluar'}"`,
@@ -805,7 +837,7 @@ export function exportLogsToCSV(logs: ActivityLog[], eventName = 'Event_Parkir')
     `"${l.officer_name}"`,
     `"${l.action_type}"`,
     `"${l.plate_number || '-'}"`,
-    `"${l.vehicle_type ? (l.vehicle_type === 'mobil' ? 'Mobil' : 'Motor') : '-'}"`,
+    `"${l.vehicle_type ? formatVehicleType(l.vehicle_type) : '-'}"`,
     l.amount || 0,
     `"${l.description.replace(/"/g, '""')}"`,
   ]);
