@@ -1,0 +1,384 @@
+'use client';
+
+import React, { useState, useEffect, useRef, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+import Navbar from '@/components/Navbar';
+import {
+  getSession,
+  subscribeSettings,
+  subscribeParkings,
+  checkoutParkingRecord,
+  emergencyPayAndExit,
+  formatIDR,
+  formatDateTime,
+  DEFAULT_SETTINGS,
+} from '@/lib/storage';
+import { UserAccount, ParkingRecord, ParkingSettings, VehicleType } from '@/lib/types';
+import { Search, LogOut, CheckCircle2, Car, Bike, AlertTriangle, Clock, PlusCircle, X } from 'lucide-react';
+
+export default function CheckoutPage() {
+  const router = useRouter();
+  const [user, setUser] = useState<UserAccount | null>(null);
+  const [settings, setSettings] = useState<ParkingSettings>(DEFAULT_SETTINGS);
+  const [records, setRecords] = useState<ParkingRecord[]>([]);
+
+  // Search input
+  const [searchQuery, setSearchQuery] = useState('');
+  const [lastExited, setLastExited] = useState<ParkingRecord | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  // Emergency Modal (Jika ada kendaraan belum tercatat masuk)
+  const [showEmergencyModal, setShowEmergencyModal] = useState(false);
+  const [emergencyPlate, setEmergencyPlate] = useState('');
+  const [emergencyType, setEmergencyType] = useState<VehicleType>('mobil');
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Audio success feedback
+  const playCheckoutSound = () => {
+    try {
+      if (typeof window !== 'undefined' && 'AudioContext' in window) {
+        const audioCtx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(440, audioCtx.currentTime); // A4
+        osc.frequency.exponentialRampToValueAtTime(880, audioCtx.currentTime + 0.12); // A5
+        gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.2);
+      }
+    } catch {
+      // Audio fallback
+    }
+  };
+
+  useEffect(() => {
+    const session = getSession();
+    if (!session) {
+      router.push('/');
+      return;
+    }
+    setUser(session);
+
+    setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 200);
+  }, [router]);
+
+  useEffect(() => {
+    const unsubSettings = subscribeSettings(s => setSettings(s));
+    const unsubParkings = subscribeParkings(all => setRecords(all));
+
+    return () => {
+      unsubSettings();
+      unsubParkings();
+    };
+  }, []);
+
+  // Filter kendaraan yang masih aktif (PARKED)
+  const activeParked = records.filter(r => r.status === 'PARKED');
+
+  // Filter pencarian: cocokkan nopol lengkap ATAU digit angka saja
+  const cleanSearch = searchQuery.trim().toUpperCase().replace(/\s+/g, '');
+  const searchNumbers = searchQuery.replace(/\D/g, '');
+
+  const filteredVehicles = activeParked.filter(r => {
+    if (!cleanSearch) return true;
+    const plateClean = r.plate_number.replace(/\s+/g, '');
+    const matchesPlate = plateClean.includes(cleanSearch);
+    const matchesNumbers = searchNumbers ? r.plate_numbers_only.includes(searchNumbers) : false;
+    return matchesPlate || matchesNumbers;
+  });
+
+  const handleCheckout = (record: ParkingRecord) => {
+    startTransition(async () => {
+      const success = await checkoutParkingRecord(record.id, user ? user.name : 'Gate Keluar');
+      if (success) {
+        if (typeof window !== 'undefined' && 'vibrate' in navigator) {
+          try {
+            navigator.vibrate([60, 40, 60]);
+          } catch {
+            // vibration
+          }
+        }
+        playCheckoutSound();
+        setLastExited(record);
+        setSearchQuery('');
+        setTimeout(() => {
+          searchInputRef.current?.focus();
+        }, 50);
+      }
+    });
+  };
+
+  const handleEmergencySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emergencyPlate.trim()) return;
+
+    const fee = emergencyType === 'mobil' ? settings.car_fee : settings.bike_fee;
+    const created = await emergencyPayAndExit({
+      plate_number: emergencyPlate,
+      vehicle_type: emergencyType,
+      fee: fee,
+      exit_officer: user ? user.name : 'Gate Keluar',
+    });
+
+    playCheckoutSound();
+    setLastExited(created);
+    setEmergencyPlate('');
+    setShowEmergencyModal(false);
+    setSearchQuery('');
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-950 flex flex-col pb-24">
+      <Navbar
+        user={user}
+        title="Pintu Keluar (Check-Out)"
+        subtitle={`${activeParked.length} Kendaraan Masih di Dalam Area`}
+      />
+
+      <main className="flex-1 max-w-xl w-full mx-auto p-4 flex flex-col justify-start">
+        {/* Banner Terakhir Keluar */}
+        {lastExited && (
+          <div className="mb-4 p-4 rounded-2xl bg-amber-950/80 border border-amber-500/40 text-amber-200 shadow-xl flex items-center justify-between animate-in fade-in slide-in-from-top-2 duration-200">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-amber-500/20 flex items-center justify-center text-amber-400 shrink-0">
+                <CheckCircle2 className="w-6 h-6" />
+              </div>
+              <div>
+                <div className="text-xs text-amber-400 font-semibold uppercase tracking-wider">
+                  Berhasil Keluar
+                </div>
+                <div className="text-xl font-black text-white tracking-wider">
+                  {lastExited.plate_number}
+                </div>
+                <div className="text-[11px] text-amber-300/80">
+                  {lastExited.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'} &bull; Sudah Terverifikasi
+                </div>
+              </div>
+            </div>
+            <button
+              onClick={() => setLastExited(null)}
+              className="p-1 rounded-lg text-amber-400 hover:text-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Big Search Box */}
+        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 shadow-2xl mb-4">
+          <label className="block text-xs font-bold text-slate-300 mb-2 uppercase tracking-wider flex items-center justify-between">
+            <span className="flex items-center gap-1.5">
+              <Search className="w-4 h-4 text-amber-400" /> Cari Plat Nomor Keluar
+            </span>
+            <span className="text-[11px] text-slate-400 font-normal">
+              Cukup ketik 3–4 digit angka
+            </span>
+          </label>
+
+          <div className="relative">
+            <Search className="w-6 h-6 text-slate-500 absolute left-4 top-1/2 -translate-y-1/2" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value.toUpperCase())}
+              placeholder="Ketik angka / nopol (misal: 1234)"
+              autoFocus
+              className="w-full pl-13 pr-10 py-4 bg-slate-950 border-2 border-slate-700 rounded-2xl text-xl sm:text-2xl font-black tracking-wider text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-500 focus:ring-4 focus:ring-amber-500/20 transition-all uppercase"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  searchInputRef.current?.focus();
+                }}
+                className="absolute right-3.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Results List */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-400 px-1">
+            <span>
+              Hasil: {filteredVehicles.length} Kendaraan Aktif
+            </span>
+            <button
+              onClick={() => setShowEmergencyModal(true)}
+              className="text-amber-400 hover:text-amber-300 flex items-center gap-1 cursor-pointer"
+            >
+              <PlusCircle className="w-3.5 h-3.5" /> Tagih di Pintu Keluar
+            </button>
+          </div>
+
+          {filteredVehicles.length === 0 ? (
+            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-8 text-center">
+              <AlertTriangle className="w-10 h-10 text-amber-400/80 mx-auto mb-3" />
+              <div className="text-base font-bold text-white mb-1">
+                {searchQuery ? `Plat "${searchQuery}" Tidak Ditemukan` : 'Tidak Ada Kendaraan Sedang Parkir'}
+              </div>
+              <p className="text-xs text-slate-400 max-w-sm mx-auto mb-4">
+                Pastikan angka nopol sudah sesuai. Jika pengendara belum tercatat saat masuk, gunakan opsi bayar langsung di pintu keluar.
+              </p>
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmergencyPlate(searchQuery);
+                    setShowEmergencyModal(true);
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs inline-flex items-center gap-2 shadow-lg shadow-amber-600/30"
+                >
+                  <PlusCircle className="w-4 h-4" /> Tagih {searchQuery} di Pintu Keluar
+                </button>
+              )}
+            </div>
+          ) : (
+            filteredVehicles.slice(0, 20).map((record) => (
+              <div
+                key={record.id}
+                className="bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-2xl p-4 shadow-xl flex items-center justify-between gap-3 transition-all"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="text-xl font-black text-white tracking-wider">
+                      {record.plate_number}
+                    </span>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1 ${
+                        record.vehicle_type === 'mobil'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                          : 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
+                      }`}
+                    >
+                      {record.vehicle_type === 'mobil' ? <Car className="w-3 h-3" /> : <Bike className="w-3 h-3" />}
+                      {record.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-3 text-[11px] text-slate-400 flex-wrap">
+                    <span className="flex items-center gap-1 text-emerald-400 font-semibold">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Lunas {formatIDR(record.fee)}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5" /> Masuk: {formatDateTime(record.entry_time)}
+                    </span>
+                    <span className="text-slate-500">
+                      Oleh: {record.entry_officer}
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => handleCheckout(record)}
+                  className="px-4 py-3 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 active:scale-95 rounded-xl text-slate-950 font-black text-xs sm:text-sm tracking-wide transition-all shadow-lg shadow-amber-500/20 shrink-0 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>KELUAR</span>
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      </main>
+
+      {/* Emergency Payment Modal */}
+      {showEmergencyModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-md w-full shadow-2xl animate-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-amber-400" /> Tagih di Pintu Keluar
+              </h3>
+              <button
+                onClick={() => setShowEmergencyModal(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-400 mb-4">
+              Gunakan jika kendaraan belum tercatat saat masuk (misal menerobos atau nopol salah input). Transaksi akan langsung tercatat lunas dan keluar.
+            </p>
+
+            <form onSubmit={handleEmergencySubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Nomor Polisi
+                </label>
+                <input
+                  type="text"
+                  value={emergencyPlate}
+                  onChange={(e) => setEmergencyPlate(e.target.value.toUpperCase())}
+                  placeholder="B 1234 ABC"
+                  required
+                  className="w-full py-3 px-4 bg-slate-950 border border-slate-700 rounded-xl text-lg font-bold text-white uppercase focus:outline-none focus:border-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Jenis Kendaraan
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEmergencyType('mobil')}
+                    className={`py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
+                      emergencyType === 'mobil'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    <Car className="w-4 h-4" /> Mobil ({formatIDR(settings.car_fee)})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEmergencyType('motor')}
+                    className={`py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
+                      emergencyType === 'motor'
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    <Bike className="w-4 h-4" /> Motor ({formatIDR(settings.bike_fee)})
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-2 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowEmergencyModal(false)}
+                  className="flex-1 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs shadow-lg shadow-amber-500/20"
+                >
+                  Bayar & Izinkan Keluar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

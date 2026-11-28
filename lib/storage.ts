@@ -1,0 +1,794 @@
+export { isFirebaseConfigured } from './firebase';
+import {
+  collection,
+  doc,
+  setDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  where,
+  orderBy,
+  updateDoc,
+} from 'firebase/firestore';
+import { db, isFirebaseConfigured } from './firebase';
+import { UserAccount, ParkingRecord, ParkingSettings, SummaryStats, VehicleType, ActivityLog, ActionType } from './types';
+
+export const DEFAULT_USERS: UserAccount[] = [
+  { id: 'u-admin', username: 'admin', password: '123', name: 'Koordinator Parkir', role: 'admin' },
+  { id: 'u-m1', username: 'mobil1', password: '123', name: 'Gate Mobil 1', role: 'checkin_car' },
+  { id: 'u-m2', username: 'mobil2', password: '123', name: 'Gate Mobil 2', role: 'checkin_car' },
+  { id: 'u-m3', username: 'mobil3', password: '123', name: 'Gate Mobil 3', role: 'checkin_car' },
+  { id: 'u-m4', username: 'mobil4', password: '123', name: 'Gate Mobil 4', role: 'checkin_car' },
+  { id: 'u-b1', username: 'motor1', password: '123', name: 'Gate Motor 1', role: 'checkin_bike' },
+  { id: 'u-b2', username: 'motor2', password: '123', name: 'Gate Motor 2', role: 'checkin_bike' },
+  { id: 'u-b3', username: 'motor3', password: '123', name: 'Gate Motor 3', role: 'checkin_bike' },
+  { id: 'u-b4', username: 'motor4', password: '123', name: 'Gate Motor 4', role: 'checkin_bike' },
+  { id: 'u-k1', username: 'keluar1', password: '123', name: 'Gate Keluar 1', role: 'checkout' },
+  { id: 'u-k2', username: 'keluar2', password: '123', name: 'Gate Keluar 2', role: 'checkout' },
+];
+
+export const DEFAULT_SETTINGS: ParkingSettings = {
+  car_fee: 20000,
+  bike_fee: 10000,
+  event_name: 'Konser Musik 2026',
+  updated_at: Date.now(),
+};
+
+const LOCAL_STORAGE_PARKINGS = 'event_parkings_v1';
+const LOCAL_STORAGE_SETTINGS = 'event_settings_v1';
+const LOCAL_STORAGE_USERS = 'event_users_v1';
+const LOCAL_STORAGE_SESSION = 'event_session_v1';
+const LOCAL_STORAGE_LOGS = 'event_logs_v1';
+const FIREBASE_AUTH_TIMEOUT_MS = 5000;
+
+// Broadcast channel untuk auto-sync tab browser dalam mode lokal
+let localBroadcast: BroadcastChannel | null = null;
+if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+  try {
+    localBroadcast = new BroadcastChannel('parkir_event_sync');
+  } catch {
+    localBroadcast = null;
+  }
+}
+
+function notifyLocalChange() {
+  if (localBroadcast) {
+    localBroadcast.postMessage({ type: 'SYNC' });
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('parkir_local_sync'));
+  }
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(new Error(`Firebase request timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+}
+
+// Helper: ambil angka dari plat nomor
+export function extractNumbersOnly(plate: string): string {
+  return plate.replace(/\D/g, '');
+}
+
+// Helper: format plat nomor otomatis jadi rapi
+export function formatPlateNumber(raw: string): string {
+  return raw.toUpperCase().replace(/\s+/g, ' ').trim();
+}
+
+// Helper: Format Rupiah
+export function formatIDR(amount: number): string {
+  return new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    maximumFractionDigits: 0,
+  }).format(amount);
+}
+
+// Helper: Format Waktu
+export function formatDateTime(timestamp: number): string {
+  if (!timestamp) return '-';
+  const d = new Date(timestamp);
+  return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) +
+    ' (' + d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' }) + ')';
+}
+
+/* ============================================================
+   AUTH & USER MANAGEMENT
+============================================================ */
+
+export function getLocalUsers(): UserAccount[] {
+  if (typeof window === 'undefined') return DEFAULT_USERS;
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_USERS);
+    if (!raw) {
+      localStorage.setItem(LOCAL_STORAGE_USERS, JSON.stringify(DEFAULT_USERS));
+      return DEFAULT_USERS;
+    }
+    return JSON.parse(raw);
+  } catch {
+    return DEFAULT_USERS;
+  }
+}
+
+export function saveLocalUsers(users: UserAccount[]) {
+  if (typeof window === 'undefined') return;
+  localStorage.setItem(LOCAL_STORAGE_USERS, JSON.stringify(users));
+  notifyLocalChange();
+}
+
+export async function authenticateUser(usernameInput: string, passwordInput: string): Promise<UserAccount | null> {
+  const username = usernameInput.trim().toLowerCase();
+  const password = passwordInput.trim();
+
+  // Mode Firebase jika aktif
+  if (isFirebaseConfigured && db) {
+    try {
+      const q = query(collection(db, 'users'), where('username', '==', username));
+      const snapshot = await withTimeout(getDocs(q), FIREBASE_AUTH_TIMEOUT_MS);
+      if (!snapshot.empty) {
+        const userData = snapshot.docs[0].data() as UserAccount;
+        if (userData.password === password) {
+          saveSession(userData);
+          return userData;
+        }
+      }
+    } catch (err) {
+      console.warn('Firebase auth fallback to local:', err);
+    }
+  }
+
+  // Fallback ke daftar akun lokal
+  const users = getLocalUsers();
+  const user = users.find(u => u.username.toLowerCase() === username && u.password === password);
+  if (user) {
+    saveSession(user);
+    addActivityLog({
+      officer_name: user.name,
+      action_type: 'LOGIN',
+      description: `Petugas ${user.name} (${user.username}) berhasil login ke sistem.`,
+    });
+    return user;
+  }
+  return null;
+}
+
+export function saveSession(user: UserAccount) {
+  if (typeof window !== 'undefined') {
+    localStorage.setItem(LOCAL_STORAGE_SESSION, JSON.stringify(user));
+  }
+}
+
+export function getSession(): UserAccount | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_SESSION);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearSession() {
+  if (typeof window !== 'undefined') {
+    localStorage.removeItem(LOCAL_STORAGE_SESSION);
+  }
+}
+
+/* ============================================================
+   SETTINGS (TARIF DINAMIS OLEH ADMIN)
+============================================================ */
+
+export function getLocalSettings(): ParkingSettings {
+  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_SETTINGS);
+    return raw ? JSON.parse(raw) : DEFAULT_SETTINGS;
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export async function updateSettings(settings: Partial<ParkingSettings>): Promise<void> {
+  const current = getLocalSettings();
+  const updated: ParkingSettings = {
+    ...current,
+    ...settings,
+    updated_at: Date.now(),
+  };
+
+  if (typeof window !== 'undefined') {
+    localStorage.setItem(LOCAL_STORAGE_SETTINGS, JSON.stringify(updated));
+    notifyLocalChange();
+    try {
+      fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated),
+      }).catch(() => {});
+    } catch {}
+  }
+
+  if (isFirebaseConfigured && db) {
+    try {
+      await setDoc(doc(db, 'settings', 'config'), updated, { merge: true });
+    } catch (err) {
+      console.error('Failed to update Firestore settings:', err);
+    }
+  }
+}
+
+export function subscribeSettings(callback: (settings: ParkingSettings) => void): () => void {
+  // Callback pertama kali dengan nilai lokal
+  callback(getLocalSettings());
+
+  // Ambil dari server API
+  if (typeof window !== 'undefined') {
+    fetch('/api/settings')
+      .then(res => res.json())
+      .then(data => {
+        if (data && data.updated_at) {
+          localStorage.setItem(LOCAL_STORAGE_SETTINGS, JSON.stringify(data));
+          callback(data);
+        }
+      })
+      .catch(() => {});
+  }
+
+  if (isFirebaseConfigured && db) {
+    const unsub = onSnapshot(doc(db, 'settings', 'config'), (docSnap) => {
+      if (docSnap.exists()) {
+        const data = docSnap.data() as ParkingSettings;
+        if (typeof window !== 'undefined') {
+          localStorage.setItem(LOCAL_STORAGE_SETTINGS, JSON.stringify(data));
+        }
+        callback(data);
+      } else if (db) {
+        setDoc(doc(db, 'settings', 'config'), DEFAULT_SETTINGS);
+      }
+    });
+    return unsub;
+  }
+
+  // Polling server API setiap 4 detik untuk auto-sync multi-perangkat (HP <-> Laptop)
+  const pollInterval = typeof window !== 'undefined' ? setInterval(() => {
+    fetch('/api/settings')
+      .then(res => res.json())
+      .then(data => {
+        if (data && data.updated_at) {
+          localStorage.setItem(LOCAL_STORAGE_SETTINGS, JSON.stringify(data));
+          callback(data);
+        }
+      })
+      .catch(() => {});
+  }, 4000) : null;
+
+  const handleLocal = () => callback(getLocalSettings());
+  if (localBroadcast) {
+    localBroadcast.addEventListener('message', handleLocal);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('parkir_local_sync', handleLocal);
+    window.addEventListener('storage', handleLocal);
+  }
+
+  return () => {
+    if (pollInterval) clearInterval(pollInterval);
+    if (localBroadcast) localBroadcast.removeEventListener('message', handleLocal);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('parkir_local_sync', handleLocal);
+      window.removeEventListener('storage', handleLocal);
+    }
+  };
+}
+
+/* ============================================================
+   PARKING TRANSACTIONS (CHECK-IN & CHECK-OUT)
+============================================================ */
+
+export function getLocalParkings(): ParkingRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_PARKINGS);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalParkings(records: ParkingRecord[]) {
+  if (typeof window === 'undefined') return;
+  localStorage.setItem(LOCAL_STORAGE_PARKINGS, JSON.stringify(records));
+  notifyLocalChange();
+}
+
+// Check-in kendaraan baru
+export async function createParkingRecord(params: {
+  plate_number: string;
+  vehicle_type: VehicleType;
+  fee: number;
+  entry_officer: string;
+}): Promise<ParkingRecord> {
+  const cleanPlate = formatPlateNumber(params.plate_number);
+  const numbersOnly = extractNumbersOnly(cleanPlate);
+
+  const newRecord: ParkingRecord = {
+    id: 'prk_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
+    plate_number: cleanPlate,
+    plate_numbers_only: numbersOnly,
+    vehicle_type: params.vehicle_type,
+    fee: params.fee,
+    payment_method: 'CASH',
+    status: 'PARKED',
+    entry_time: Date.now(),
+    exit_time: null,
+    entry_officer: params.entry_officer,
+    exit_officer: null,
+  };
+
+  // Simpan ke local
+  const current = getLocalParkings();
+  saveLocalParkings([newRecord, ...current]);
+
+  // Simpan ke Server API Next.js (agar langsung sinkron ke semua device/HP & laptop)
+  if (typeof window !== 'undefined') {
+    fetch('/api/parkings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newRecord),
+    }).catch(() => {});
+  }
+
+  addActivityLog({
+    officer_name: params.entry_officer,
+    action_type: 'CHECK_IN',
+    plate_number: cleanPlate,
+    vehicle_type: params.vehicle_type,
+    amount: params.fee,
+    description: `Petugas ${params.entry_officer} input kendaraan ${cleanPlate} (${params.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'}) - ${formatIDR(params.fee)}`,
+  });
+
+  // Simpan ke Firestore jika aktif
+  if (isFirebaseConfigured && db) {
+    try {
+      await setDoc(doc(db, 'parkings', newRecord.id), newRecord);
+    } catch (err) {
+      console.error('Firestore check-in write failed, stored locally:', err);
+    }
+  }
+
+  return newRecord;
+}
+
+// Check-out kendaraan
+export async function checkoutParkingRecord(id: string, exit_officer: string): Promise<boolean> {
+  const current = getLocalParkings();
+  const index = current.findIndex(p => p.id === id);
+  if (index === -1) return false;
+
+  const updated: ParkingRecord = {
+    ...current[index],
+    status: 'EXITED',
+    exit_time: Date.now(),
+    exit_officer: exit_officer,
+  };
+
+  current[index] = updated;
+  saveLocalParkings([...current]);
+
+  // Update ke Server API Next.js
+  if (typeof window !== 'undefined') {
+    fetch('/api/parkings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id,
+        status: 'EXITED',
+        exit_time: updated.exit_time,
+        exit_officer,
+      }),
+    }).catch(() => {});
+  }
+
+  addActivityLog({
+    officer_name: exit_officer,
+    action_type: 'CHECK_OUT',
+    plate_number: updated.plate_number,
+    vehicle_type: updated.vehicle_type,
+    amount: updated.fee,
+    description: `Petugas ${exit_officer} verifikasi keluar kendaraan ${updated.plate_number} (${updated.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'})`,
+  });
+
+  if (isFirebaseConfigured && db) {
+    try {
+      await updateDoc(doc(db, 'parkings', id), {
+        status: 'EXITED',
+        exit_time: updated.exit_time,
+        exit_officer: exit_officer,
+      });
+    } catch (err) {
+      console.error('Firestore check-out update failed, updated locally:', err);
+    }
+  }
+
+  return true;
+}
+
+// Emergency Check-out & Pay at Exit (Kendaraan tanpa data masuk)
+export async function emergencyPayAndExit(params: {
+  plate_number: string;
+  vehicle_type: VehicleType;
+  fee: number;
+  exit_officer: string;
+}): Promise<ParkingRecord> {
+  const cleanPlate = formatPlateNumber(params.plate_number);
+  const numbersOnly = extractNumbersOnly(cleanPlate);
+  const now = Date.now();
+
+  const emergencyRecord: ParkingRecord = {
+    id: 'prk_emg_' + now + '_' + Math.random().toString(36).substring(2, 7),
+    plate_number: cleanPlate,
+    plate_numbers_only: numbersOnly,
+    vehicle_type: params.vehicle_type,
+    fee: params.fee,
+    payment_method: 'CASH',
+    status: 'EXITED',
+    entry_time: now,
+    exit_time: now,
+    entry_officer: params.exit_officer + ' (Bayar di Pintu Keluar)',
+    exit_officer: params.exit_officer,
+  };
+
+  const current = getLocalParkings();
+  saveLocalParkings([emergencyRecord, ...current]);
+
+  // Simpan ke Server API Next.js
+  if (typeof window !== 'undefined') {
+    fetch('/api/parkings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(emergencyRecord),
+    }).catch(() => {});
+  }
+
+  addActivityLog({
+    officer_name: params.exit_officer,
+    action_type: 'EMERGENCY_EXIT',
+    plate_number: cleanPlate,
+    vehicle_type: params.vehicle_type,
+    amount: params.fee,
+    description: `Petugas ${params.exit_officer} tagih darurat di pintu keluar untuk ${cleanPlate} (${params.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'}) - ${formatIDR(params.fee)}`,
+  });
+
+  if (isFirebaseConfigured && db) {
+    try {
+      await setDoc(doc(db, 'parkings', emergencyRecord.id), emergencyRecord);
+    } catch (err) {
+      console.error('Firestore emergency exit write failed:', err);
+    }
+  }
+
+  return emergencyRecord;
+}
+
+// Real-time subscription untuk seluruh transaksi parkir
+export function subscribeParkings(callback: (records: ParkingRecord[]) => void): () => void {
+  callback(getLocalParkings());
+
+  // Ambil data terbaru dari server API & sync 2 arah otomatis
+  const fetchFromServer = () => {
+    if (typeof window !== 'undefined') {
+      fetch('/api/parkings')
+        .then(res => res.json())
+        .then((serverData: ParkingRecord[]) => {
+          if (Array.isArray(serverData)) {
+            const localData = getLocalParkings();
+
+            // Gabungkan data lokal dan server agar data yang sudah pernah diinput tidak hilang
+            const mergedMap = new Map<string, ParkingRecord>();
+            serverData.forEach(r => mergedMap.set(r.id, r));
+
+            localData.forEach(r => {
+              if (!mergedMap.has(r.id)) {
+                mergedMap.set(r.id, r);
+                // Push data lokal lama ke server agar device lain bisa melihat
+                fetch('/api/parkings', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(r),
+                }).catch(() => {});
+              }
+            });
+
+            const merged = Array.from(mergedMap.values()).sort((a, b) => b.entry_time - a.entry_time);
+            localStorage.setItem(LOCAL_STORAGE_PARKINGS, JSON.stringify(merged));
+            callback(merged);
+          }
+        })
+        .catch(() => {});
+    }
+  };
+
+  fetchFromServer();
+
+  if (isFirebaseConfigured && db) {
+    const q = query(collection(db, 'parkings'), orderBy('entry_time', 'desc'));
+    const unsub = onSnapshot(q, (snapshot) => {
+      const records: ParkingRecord[] = [];
+      snapshot.forEach(docSnap => {
+        records.push(docSnap.data() as ParkingRecord);
+      });
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(LOCAL_STORAGE_PARKINGS, JSON.stringify(records));
+      }
+      callback(records);
+    });
+    return unsub;
+  }
+
+  // Polling server API setiap 1.5 detik untuk sinkronisasi instan antar HP & Laptop
+  const pollInterval = typeof window !== 'undefined' ? setInterval(fetchFromServer, 1500) : null;
+
+  const handleLocal = () => callback(getLocalParkings());
+  if (localBroadcast) {
+    localBroadcast.addEventListener('message', handleLocal);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('parkir_local_sync', handleLocal);
+    window.addEventListener('storage', handleLocal);
+  }
+
+  return () => {
+    if (pollInterval) clearInterval(pollInterval);
+    if (localBroadcast) localBroadcast.removeEventListener('message', handleLocal);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('parkir_local_sync', handleLocal);
+      window.removeEventListener('storage', handleLocal);
+    }
+  };
+}
+
+/* ============================================================
+   STATS & EXPORT REKAP CSV
+============================================================ */
+
+export function calculateSummaryStats(records: ParkingRecord[]): SummaryStats {
+  let totalParked = 0;
+  let totalExited = 0;
+  let totalRevenue = 0;
+  let carRevenue = 0;
+  let bikeRevenue = 0;
+  let carCount = 0;
+  let bikeCount = 0;
+
+  for (const r of records) {
+    if (r.status === 'PARKED') {
+      totalParked++;
+    } else {
+      totalExited++;
+    }
+
+    totalRevenue += r.fee || 0;
+
+    if (r.vehicle_type === 'mobil') {
+      carCount++;
+      carRevenue += r.fee || 0;
+    } else {
+      bikeCount++;
+      bikeRevenue += r.fee || 0;
+    }
+  }
+
+  return {
+    totalParked,
+    totalExited,
+    totalVehicles: records.length,
+    totalRevenue,
+    carRevenue,
+    bikeRevenue,
+    carCount,
+    bikeCount,
+  };
+}
+
+export function exportParkingsToCSV(records: ParkingRecord[], eventName = 'Event_Parkir') {
+  const headers = [
+    'ID Transaksi',
+    'Nomor Polisi',
+    'Jenis Kendaraan',
+    'Tarif (Rp)',
+    'Metode Bayar',
+    'Status',
+    'Waktu Masuk',
+    'Waktu Keluar',
+    'Petugas Masuk',
+    'Petugas Keluar',
+  ];
+
+  const rows = records.map(r => [
+    `"${r.id}"`,
+    `"${r.plate_number}"`,
+    `"${r.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'}"`,
+    r.fee,
+    `"${r.payment_method}"`,
+    `"${r.status === 'PARKED' ? 'Sedang Parkir' : 'Sudah Keluar'}"`,
+    `"${r.entry_time ? new Date(r.entry_time).toLocaleString('id-ID') : '-'}"`,
+    `"${r.exit_time ? new Date(r.exit_time).toLocaleString('id-ID') : '-'}"`,
+    `"${r.entry_officer || '-'}"`,
+    `"${r.exit_officer || '-'}"`,
+  ]);
+
+  const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const timestamp = new Date().toISOString().slice(0, 10);
+  link.setAttribute('href', url);
+  link.setAttribute('download', `${eventName}_Laporan_Parkir_${timestamp}.csv`);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+/* ============================================================
+   OFFICER ACTIVITY LOGS (LOG AKTIVITAS PETUGAS)
+============================================================ */
+
+export function getLocalLogs(): ActivityLog[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_LOGS);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalLogs(logs: ActivityLog[]) {
+  if (typeof window === 'undefined') return;
+  localStorage.setItem(LOCAL_STORAGE_LOGS, JSON.stringify(logs.slice(0, 500))); // keep latest 500
+  notifyLocalChange();
+}
+
+export async function addActivityLog(params: {
+  officer_name: string;
+  action_type: ActionType;
+  plate_number?: string;
+  vehicle_type?: VehicleType;
+  amount?: number;
+  description: string;
+}): Promise<ActivityLog> {
+  const newLog: ActivityLog = {
+    id: 'log_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+    timestamp: Date.now(),
+    officer_name: params.officer_name,
+    action_type: params.action_type,
+    plate_number: params.plate_number,
+    vehicle_type: params.vehicle_type,
+    amount: params.amount,
+    description: params.description,
+  };
+
+  const current = getLocalLogs();
+  saveLocalLogs([newLog, ...current]);
+
+  if (typeof window !== 'undefined') {
+    fetch('/api/logs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newLog),
+    }).catch(() => {});
+  }
+
+  if (isFirebaseConfigured && db) {
+    try {
+      await setDoc(doc(db, 'activity_logs', newLog.id), newLog);
+    } catch (err) {
+      console.warn('Firestore activity log write failed, saved locally:', err);
+    }
+  }
+
+  return newLog;
+}
+
+export function subscribeActivityLogs(callback: (logs: ActivityLog[]) => void): () => void {
+  callback(getLocalLogs());
+
+  const fetchFromServer = () => {
+    if (typeof window !== 'undefined') {
+      fetch('/api/logs')
+        .then(res => res.json())
+        .then((serverLogs: ActivityLog[]) => {
+          if (Array.isArray(serverLogs)) {
+            localStorage.setItem(LOCAL_STORAGE_LOGS, JSON.stringify(serverLogs));
+            callback(serverLogs);
+          }
+        })
+        .catch(() => {});
+    }
+  };
+
+  fetchFromServer();
+
+  if (isFirebaseConfigured && db) {
+    const q = query(collection(db, 'activity_logs'), orderBy('timestamp', 'desc'));
+    const unsub = onSnapshot(q, (snapshot) => {
+      const logs: ActivityLog[] = [];
+      snapshot.forEach((docSnap) => {
+        logs.push(docSnap.data() as ActivityLog);
+      });
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(LOCAL_STORAGE_LOGS, JSON.stringify(logs));
+      }
+      callback(logs);
+    });
+    return unsub;
+  }
+
+  const pollInterval = typeof window !== 'undefined' ? setInterval(fetchFromServer, 2000) : null;
+
+  const handleLocal = () => callback(getLocalLogs());
+  if (localBroadcast) {
+    localBroadcast.addEventListener('message', handleLocal);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('parkir_local_sync', handleLocal);
+    window.addEventListener('storage', handleLocal);
+  }
+
+  return () => {
+    if (pollInterval) clearInterval(pollInterval);
+    if (localBroadcast) localBroadcast.removeEventListener('message', handleLocal);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('parkir_local_sync', handleLocal);
+      window.removeEventListener('storage', handleLocal);
+    }
+  };
+}
+
+export function exportLogsToCSV(logs: ActivityLog[], eventName = 'Event_Parkir') {
+  const headers = [
+    'ID Log',
+    'Waktu',
+    'Nama Petugas',
+    'Tipe Aksi',
+    'Plat Nomor',
+    'Jenis Kendaraan',
+    'Nominal (Rp)',
+    'Keterangan Aktivitas',
+  ];
+
+  const rows = logs.map(l => [
+    `"${l.id}"`,
+    `"${new Date(l.timestamp).toLocaleString('id-ID')}"`,
+    `"${l.officer_name}"`,
+    `"${l.action_type}"`,
+    `"${l.plate_number || '-'}"`,
+    `"${l.vehicle_type ? (l.vehicle_type === 'mobil' ? 'Mobil' : 'Motor') : '-'}"`,
+    l.amount || 0,
+    `"${l.description.replace(/"/g, '""')}"`,
+  ]);
+
+  const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const timestamp = new Date().toISOString().slice(0, 10);
+  link.setAttribute('href', url);
+  link.setAttribute('download', `${eventName}_Log_Aktivitas_Petugas_${timestamp}.csv`);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
