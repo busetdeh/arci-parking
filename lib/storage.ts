@@ -247,49 +247,26 @@ export async function updateSettings(settings: Partial<ParkingSettings>): Promis
 
 export function subscribeSettings(callback: (settings: ParkingSettings) => void): () => void {
   // Callback pertama kali dengan nilai lokal
-  callback(getLocalSettings());
+  const initial = getLocalSettings();
+  callback(initial);
 
-  // Ambil dari server API
+  // Ambil dari server API jika data server lebih baru
   if (typeof window !== 'undefined') {
     fetch('/api/settings')
       .then(res => res.json())
-      .then(data => {
+      .then((data: ParkingSettings) => {
         if (data && data.updated_at) {
-          localStorage.setItem(LOCAL_STORAGE_SETTINGS, JSON.stringify(data));
-          callback(data);
+          const current = getLocalSettings();
+          if (!current.updated_at || data.updated_at > current.updated_at) {
+            localStorage.setItem(LOCAL_STORAGE_SETTINGS, JSON.stringify(data));
+            callback(data);
+          }
         }
       })
       .catch(() => {});
   }
 
-  if (isFirebaseConfigured && db) {
-    const unsub = onSnapshot(doc(db, 'settings', 'config'), (docSnap) => {
-      if (docSnap.exists()) {
-        const data = docSnap.data() as ParkingSettings;
-        if (typeof window !== 'undefined') {
-          localStorage.setItem(LOCAL_STORAGE_SETTINGS, JSON.stringify(data));
-        }
-        callback(data);
-      } else if (db) {
-        setDoc(doc(db, 'settings', 'config'), DEFAULT_SETTINGS);
-      }
-    });
-    return unsub;
-  }
-
-  // Polling server API setiap 4 detik untuk auto-sync multi-perangkat (HP <-> Laptop)
-  const pollInterval = typeof window !== 'undefined' ? setInterval(() => {
-    fetch('/api/settings')
-      .then(res => res.json())
-      .then(data => {
-        if (data && data.updated_at) {
-          localStorage.setItem(LOCAL_STORAGE_SETTINGS, JSON.stringify(data));
-          callback(data);
-        }
-      })
-      .catch(() => {});
-  }, 4000) : null;
-
+  // Sinkronisasi antar-tab di browser yang sama (Dashboard <-> Checkin <-> Checkout)
   const handleLocal = () => callback(getLocalSettings());
   if (localBroadcast) {
     localBroadcast.addEventListener('message', handleLocal);
@@ -299,7 +276,50 @@ export function subscribeSettings(callback: (settings: ParkingSettings) => void)
     window.addEventListener('storage', handleLocal);
   }
 
+  // Real-time listener Firebase Firestore
+  let unsubFirestore: (() => void) | null = null;
+  if (isFirebaseConfigured && db) {
+    try {
+      unsubFirestore = onSnapshot(
+        doc(db, 'settings', 'config'),
+        (docSnap) => {
+          if (docSnap.exists()) {
+            const data = docSnap.data() as ParkingSettings;
+            if (typeof window !== 'undefined') {
+              localStorage.setItem(LOCAL_STORAGE_SETTINGS, JSON.stringify(data));
+            }
+            callback(data);
+          } else if (db) {
+            setDoc(doc(db, 'settings', 'config'), initial);
+          }
+        },
+        (err) => {
+          console.warn('Firestore settings listener error (falling back to local/polling):', err);
+        }
+      );
+    } catch (err) {
+      console.warn('Failed to attach Firestore snapshot:', err);
+    }
+  }
+
+  // Polling server API setiap 4 detik untuk perangkat yang offline / fallback multi-device
+  const pollInterval = typeof window !== 'undefined' ? setInterval(() => {
+    fetch('/api/settings')
+      .then(res => res.json())
+      .then((data: ParkingSettings) => {
+        if (data && data.updated_at) {
+          const current = getLocalSettings();
+          if (!current.updated_at || data.updated_at > current.updated_at) {
+            localStorage.setItem(LOCAL_STORAGE_SETTINGS, JSON.stringify(data));
+            callback(data);
+          }
+        }
+      })
+      .catch(() => {});
+  }, 4000) : null;
+
   return () => {
+    if (unsubFirestore) unsubFirestore();
     if (pollInterval) clearInterval(pollInterval);
     if (localBroadcast) localBroadcast.removeEventListener('message', handleLocal);
     if (typeof window !== 'undefined') {

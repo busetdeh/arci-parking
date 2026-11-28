@@ -89,9 +89,16 @@ function CheckinContent() {
     }, 200);
   }, [router, queryType]);
 
-  // Subscribe to settings & parkings
+  // Subscribe to settings
   useEffect(() => {
     const unsubSettings = subscribeSettings((s) => setSettings(s));
+    return () => {
+      unsubSettings();
+    };
+  }, []);
+
+  // Subscribe to parkings
+  useEffect(() => {
     const unsubParkings = subscribeParkings((all) => {
       if (user) {
         const filtered = all.filter((r) => r.entry_officer === user.name);
@@ -100,7 +107,6 @@ function CheckinContent() {
     });
 
     return () => {
-      unsubSettings();
       unsubParkings();
     };
   }, [user]);
@@ -113,7 +119,7 @@ function CheckinContent() {
       case 'motor':
         return settings.bike_fee;
       case 'box':
-        return settings.box_fee || 30000;
+        return settings.box_fee ?? 30000;
       default:
         return settings.car_fee;
     }
@@ -231,7 +237,7 @@ function CheckinContent() {
             }`}
           >
             <Truck className="w-4 h-4 shrink-0" />
-            <span className="truncate">Box / Food Truck ({formatIDR(settings.box_fee || 30000)})</span>
+            <span className="truncate">Box / Food Truck ({formatIDR(settings.box_fee ?? 30000)})</span>
           </button>
         </div>
 
