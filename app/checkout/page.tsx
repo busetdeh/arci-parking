@@ -82,6 +82,7 @@ export default function CheckoutPage() {
 
   // Filter kendaraan yang masih aktif (PARKED)
   const activeParked = records.filter(r => r.status === 'PARKED');
+  const alreadyExitedList = records.filter(r => r.status === 'EXITED');
 
   // Filter pencarian: cocokkan nopol lengkap ATAU digit angka saja
   const cleanSearch = searchQuery.trim().toUpperCase().replace(/\s+/g, '');
@@ -94,6 +95,14 @@ export default function CheckoutPage() {
     const matchesNumbers = searchNumbers ? r.plate_numbers_only.includes(searchNumbers) : false;
     return matchesPlate || matchesNumbers;
   });
+
+  // Cari apakah ada yang sudah pernah keluar dengan nopol yang sama
+  const matchedAlreadyExited = cleanSearch && filteredVehicles.length === 0
+    ? alreadyExitedList.find(r => {
+        const plateClean = r.plate_number.replace(/\s+/g, '');
+        return plateClean.includes(cleanSearch) || (searchNumbers && r.plate_numbers_only === searchNumbers);
+      })
+    : null;
 
   const handleCheckout = (record: ParkingRecord) => {
     startTransition(async () => {
@@ -225,26 +234,45 @@ export default function CheckoutPage() {
           </div>
 
           {filteredVehicles.length === 0 ? (
-            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-8 text-center">
-              <AlertTriangle className="w-10 h-10 text-amber-400/80 mx-auto mb-3" />
-              <div className="text-base font-bold text-white mb-1">
-                {searchQuery ? `Plat "${searchQuery}" Tidak Ditemukan` : 'Tidak Ada Kendaraan Sedang Parkir'}
-              </div>
-              <p className="text-xs text-slate-400 max-w-sm mx-auto mb-4">
-                Pastikan angka nopol sudah sesuai. Jika pengendara belum tercatat saat masuk, gunakan opsi bayar langsung di pintu keluar.
-              </p>
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEmergencyPlate(searchQuery);
-                    setShowEmergencyModal(true);
-                  }}
-                  className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs inline-flex items-center gap-2 shadow-lg shadow-amber-600/30"
-                >
-                  <PlusCircle className="w-4 h-4" /> Tagih {searchQuery} di Pintu Keluar
-                </button>
+            <div className="space-y-3">
+              {/* Peringatan jika kendaraan sudah pernah keluar sebelumnya */}
+              {matchedAlreadyExited && (
+                <div className="bg-red-950/80 border-2 border-red-500/50 rounded-2xl p-4 text-xs text-red-200 shadow-xl">
+                  <div className="flex items-center gap-2 text-red-400 font-bold mb-1.5 text-sm">
+                    <AlertTriangle className="w-5 h-5 shrink-0" />
+                    <span>Perhatian: Plat Ini Sudah Berstatus KELUAR!</span>
+                  </div>
+                  <div className="text-lg font-black text-white tracking-wider mb-1">
+                    {matchedAlreadyExited.plate_number} ({matchedAlreadyExited.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'})
+                  </div>
+                  <div className="text-[11px] text-red-300/90 flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5" />
+                    Tercatat keluar: {formatDateTime(matchedAlreadyExited.exit_time || 0)} oleh {matchedAlreadyExited.exit_officer || 'Gate Keluar'}
+                  </div>
+                </div>
               )}
+
+              <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-8 text-center">
+                <AlertTriangle className="w-10 h-10 text-amber-400/80 mx-auto mb-3" />
+                <div className="text-base font-bold text-white mb-1">
+                  {searchQuery ? `Plat "${searchQuery}" Belum Tercatat Masuk` : 'Tidak Ada Kendaraan Sedang Parkir'}
+                </div>
+                <p className="text-xs text-slate-400 max-w-sm mx-auto mb-4">
+                  Pastikan angka nopol sudah sesuai. Jika pengendara menerobos pintu masuk atau belum tercatat, gunakan tombol di bawah untuk tagih langsung di pintu keluar.
+                </p>
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmergencyPlate(searchQuery);
+                      setShowEmergencyModal(true);
+                    }}
+                    className="px-5 py-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-slate-950 font-black text-xs inline-flex items-center gap-2 shadow-lg shadow-amber-600/30 active:scale-95 transition-all cursor-pointer"
+                  >
+                    <PlusCircle className="w-4 h-4" /> Tagih {searchQuery} di Pintu Keluar
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             filteredVehicles.slice(0, 20).map((record) => (
@@ -399,6 +427,26 @@ export default function CheckoutPage() {
                   </button>
                 </div>
               </div>
+
+              {/* Tampilan QRIS jika metode QRIS dipilih */}
+              {emergencyPaymentMethod === 'QRIS' && (
+                <div className="p-3 rounded-2xl bg-sky-950/50 border border-sky-500/40 flex flex-col items-center text-center animate-in fade-in duration-150">
+                  <div className="flex items-center justify-between w-full mb-2">
+                    <span className="text-xs font-bold text-sky-300 flex items-center gap-1.5">
+                      <QrCode className="w-4 h-4" /> QRIS ARCI POS
+                    </span>
+                    <span className="text-xs font-black text-white">
+                      Tagihan: {formatIDR(emergencyType === 'mobil' ? settings.car_fee : settings.bike_fee)}
+                    </span>
+                  </div>
+                  <div className="bg-white p-2 rounded-xl shadow-lg">
+                    <img src="/qris.jpg" alt="QRIS" className="w-40 h-auto rounded-lg object-contain" />
+                  </div>
+                  <p className="text-[10px] text-sky-200/80 mt-2">
+                    Arahkan layar HP ke pengendara untuk di-scan via GoPay, BCA, OVO, Dana, dll.
+                  </p>
+                </div>
+              )}
 
               <div className="pt-2 flex gap-2">
                 <button
