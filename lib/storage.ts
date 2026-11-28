@@ -712,7 +712,18 @@ export async function addActivityLog(params: {
 
   if (isFirebaseConfigured && db) {
     try {
-      await setDoc(doc(db, 'activity_logs', newLog.id), newLog);
+      const firestoreData = {
+        id: newLog.id,
+        timestamp: newLog.timestamp,
+        officer_name: newLog.officer_name,
+        action_type: newLog.action_type,
+        description: newLog.description,
+        plate_number: newLog.plate_number || null,
+        vehicle_type: newLog.vehicle_type || null,
+        amount: newLog.amount || null,
+        payment_method: newLog.payment_method || null,
+      };
+      await setDoc(doc(db, 'activity_logs', newLog.id), firestoreData);
     } catch (err) {
       console.warn('Firestore activity log write failed, saved locally:', err);
     }

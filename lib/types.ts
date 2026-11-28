@@ -53,10 +53,10 @@ export interface ActivityLog {
   timestamp: number;
   officer_name: string;
   action_type: ActionType;
-  plate_number?: string;
-  vehicle_type?: VehicleType;
-  amount?: number;
-  payment_method?: PaymentMethod;
+  plate_number?: string | null;
+  vehicle_type?: VehicleType | null;
+  amount?: number | null;
+  payment_method?: PaymentMethod | null;
   description: string;
 }
 
