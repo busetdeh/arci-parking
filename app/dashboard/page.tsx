@@ -38,6 +38,8 @@ import {
   Building2,
   Activity,
   AlertTriangle,
+  QrCode,
+  Banknote,
 } from 'lucide-react';
 
 export default function DashboardPage() {
@@ -55,6 +57,7 @@ export default function DashboardPage() {
   const [searchFilter, setSearchFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PARKED' | 'EXITED'>('ALL');
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'mobil' | 'motor'>('ALL');
+  const [paymentFilter, setPaymentFilter] = useState<'ALL' | 'CASH' | 'QRIS'>('ALL');
 
   // Filter & Search Logs
   const [logOfficerFilter, setLogOfficerFilter] = useState<string>('ALL');
@@ -104,14 +107,20 @@ export default function DashboardPage() {
   const stats = calculateSummaryStats(records);
 
   // Breakdown Uang per Petugas Masuk untuk rekonsiliasi kas
-  const officerBreakdown: Record<string, { count: number; total: number; mobil: number; motor: number }> = {};
+  const officerBreakdown: Record<string, { count: number; total: number; cash: number; qris: number; mobil: number; motor: number }> = {};
   for (const r of records) {
     const officer = r.entry_officer || 'Tidak Diketahui';
     if (!officerBreakdown[officer]) {
-      officerBreakdown[officer] = { count: 0, total: 0, mobil: 0, motor: 0 };
+      officerBreakdown[officer] = { count: 0, total: 0, cash: 0, qris: 0, mobil: 0, motor: 0 };
     }
+    const fee = r.fee || 0;
     officerBreakdown[officer].count++;
-    officerBreakdown[officer].total += r.fee || 0;
+    officerBreakdown[officer].total += fee;
+    if (r.payment_method === 'QRIS') {
+      officerBreakdown[officer].qris += fee;
+    } else {
+      officerBreakdown[officer].cash += fee;
+    }
     if (r.vehicle_type === 'mobil') officerBreakdown[officer].mobil++;
     if (r.vehicle_type === 'motor') officerBreakdown[officer].motor++;
   }
@@ -120,6 +129,10 @@ export default function DashboardPage() {
   const filteredRecords = records.filter((r) => {
     if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
     if (typeFilter !== 'ALL' && r.vehicle_type !== typeFilter) return false;
+    if (paymentFilter !== 'ALL') {
+      const method = r.payment_method || 'CASH';
+      if (method !== paymentFilter) return false;
+    }
     if (searchFilter) {
       const q = searchFilter.trim().toUpperCase().replace(/\s+/g, '');
       const plate = r.plate_number.replace(/\s+/g, '');
@@ -257,13 +270,17 @@ export default function DashboardPage() {
               {/* Total Pendapatan */}
               <div className="col-span-2 lg:col-span-1 bg-gradient-to-br from-emerald-950/80 to-slate-900 border border-emerald-500/30 rounded-3xl p-5 shadow-xl">
                 <div className="flex items-center justify-between text-emerald-400 text-xs font-semibold mb-2">
-                  <span className="uppercase tracking-wider">Total Kas Terkumpul</span>
+                  <span className="uppercase tracking-wider">Total Pendapatan</span>
                   <DollarSign className="w-4 h-4" />
                 </div>
                 <div className="text-2xl sm:text-3xl font-black text-white mb-2">
                   {formatIDR(stats.totalRevenue)}
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-emerald-300/80 pt-2 border-t border-emerald-500/20">
+                <div className="flex items-center justify-between text-[11px] text-slate-300 pt-2 border-t border-emerald-500/20">
+                  <span className="text-amber-300 font-bold">Tunai: {formatIDR(stats.cashRevenue)}</span>
+                  <span className="text-sky-300 font-bold">QRIS: {formatIDR(stats.qrisRevenue)}</span>
+                </div>
+                <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1">
                   <span>Mobil: {formatIDR(stats.carRevenue)}</span>
                   <span>Motor: {formatIDR(stats.bikeRevenue)}</span>
                 </div>
@@ -314,15 +331,15 @@ export default function DashboardPage() {
 
             {/* Rekap Setoran Kas per Petugas Masuk (Sangat Penting untuk Koordinator) */}
             <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-2xl">
-              <h3 className="text-sm font-bold text-white mb-4 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white mb-1 flex items-center justify-between">
                 <span className="flex items-center gap-2">
                   <DollarSign className="w-4 h-4 text-amber-400" />
-                  Rekap Setoran Kas Fisik per Petugas Masuk
-                </span>
-                <span className="text-xs text-slate-400 font-normal">
-                  Gunakan untuk mencocokkan uang di kantong petugas saat pergantian/akhir shift
+                  Rekap Setoran Kas per Petugas (Tunai Fisik vs QRIS)
                 </span>
               </h3>
+              <p className="text-xs text-slate-400 mb-4">
+                <strong className="text-amber-300">Catatan:</strong> Petugas hanya menyetor <strong className="text-amber-300">Uang Fisik (Tunai)</strong>. Pembayaran QRIS langsung masuk ke rekening ARCI POS.
+              </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {Object.entries(officerBreakdown).map(([officerName, data]) => (
@@ -337,8 +354,22 @@ export default function DashboardPage() {
                       </span>
                     </div>
 
-                    <div className="text-xl font-black text-amber-300 mb-2">
-                      {formatIDR(data.total)}
+                    {/* Setoran Tunai Fisik di Kantong */}
+                    <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 mb-2">
+                      <div className="text-[10px] uppercase font-bold text-amber-400 flex items-center gap-1 mb-0.5">
+                        <Banknote className="w-3.5 h-3.5" /> Setoran Kas Fisik (Di Kantong)
+                      </div>
+                      <div className="text-lg font-black text-amber-300">
+                        {formatIDR(data.cash)}
+                      </div>
+                    </div>
+
+                    {/* Pembayaran QRIS */}
+                    <div className="flex items-center justify-between text-xs mb-2 px-1">
+                      <span className="flex items-center gap-1 text-[11px] text-slate-400">
+                        <QrCode className="w-3 h-3 text-sky-400" /> Non-Tunai (QRIS):
+                      </span>
+                      <span className="font-bold text-sky-400">{formatIDR(data.qris)}</span>
                     </div>
 
                     <div className="flex items-center justify-between text-[11px] text-slate-400 pt-2 border-t border-slate-800">
@@ -411,6 +442,27 @@ export default function DashboardPage() {
                     Motor
                   </button>
                 </div>
+
+                <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
+                  <button
+                    onClick={() => setPaymentFilter('ALL')}
+                    className={`px-2.5 py-1 rounded-lg font-medium ${paymentFilter === 'ALL' ? 'bg-slate-800 text-white' : 'text-slate-400'}`}
+                  >
+                    Semua Bayar
+                  </button>
+                  <button
+                    onClick={() => setPaymentFilter('CASH')}
+                    className={`px-2.5 py-1 rounded-lg font-medium ${paymentFilter === 'CASH' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}
+                  >
+                    Tunai
+                  </button>
+                  <button
+                    onClick={() => setPaymentFilter('QRIS')}
+                    className={`px-2.5 py-1 rounded-lg font-medium ${paymentFilter === 'QRIS' ? 'bg-sky-600 text-white' : 'text-slate-400'}`}
+                  >
+                    QRIS
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -422,7 +474,8 @@ export default function DashboardPage() {
                     <tr>
                       <th className="py-3.5 px-4">Plat Nomor</th>
                       <th className="py-3.5 px-4">Tipe</th>
-                      <th className="py-3.5 px-4">Tarif Tunai</th>
+                      <th className="py-3.5 px-4">Metode</th>
+                      <th className="py-3.5 px-4">Tarif</th>
                       <th className="py-3.5 px-4">Status</th>
                       <th className="py-3.5 px-4">Waktu Masuk</th>
                       <th className="py-3.5 px-4">Waktu Keluar</th>
@@ -452,6 +505,18 @@ export default function DashboardPage() {
                             >
                               {r.vehicle_type === 'mobil' ? <Car className="w-3 h-3" /> : <Bike className="w-3 h-3" />}
                               {r.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${
+                                r.payment_method === 'QRIS'
+                                  ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30'
+                                  : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                              }`}
+                            >
+                              {r.payment_method === 'QRIS' ? <QrCode className="w-3 h-3" /> : <Banknote className="w-3 h-3" />}
+                              {r.payment_method === 'QRIS' ? 'QRIS' : 'TUNAI'}
                             </span>
                           </td>
                           <td className="py-3.5 px-4 text-emerald-400 font-bold">
@@ -669,9 +734,18 @@ export default function DashboardPage() {
                               </span>
                             )}
                             {log.amount ? (
-                              <span className="text-xs font-black text-emerald-400 mt-0.5">
-                                {formatIDR(log.amount)}
-                              </span>
+                              <div className="flex items-center gap-1 mt-0.5">
+                                <span className="text-xs font-black text-emerald-400">
+                                  {formatIDR(log.amount)}
+                                </span>
+                                {log.payment_method && (
+                                  <span className={`text-[9px] px-1.5 py-0.2 rounded font-bold ${
+                                    log.payment_method === 'QRIS' ? 'bg-sky-500/20 text-sky-300' : 'bg-emerald-500/20 text-emerald-300'
+                                  }`}>
+                                    {log.payment_method}
+                                  </span>
+                                )}
+                              </div>
                             ) : null}
                           </div>
                         )}

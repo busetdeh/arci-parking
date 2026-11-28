@@ -10,6 +10,7 @@ export interface UserAccount {
 
 export type VehicleType = 'mobil' | 'motor';
 export type ParkingStatus = 'PARKED' | 'EXITED';
+export type PaymentMethod = 'CASH' | 'QRIS';
 
 export interface ParkingRecord {
   id: string;
@@ -17,7 +18,7 @@ export interface ParkingRecord {
   plate_numbers_only: string;    // contoh: "1234" (untuk index pencarian cepat di gate keluar)
   vehicle_type: VehicleType;
   fee: number;
-  payment_method: 'CASH';
+  payment_method: PaymentMethod;
   status: ParkingStatus;
   entry_time: number;            // Unix timestamp (ms)
   exit_time: number | null;      // Unix timestamp (ms)
@@ -37,6 +38,8 @@ export interface SummaryStats {
   totalExited: number;
   totalVehicles: number;
   totalRevenue: number;
+  cashRevenue: number;
+  qrisRevenue: number;
   carRevenue: number;
   bikeRevenue: number;
   carCount: number;
@@ -53,6 +56,7 @@ export interface ActivityLog {
   plate_number?: string;
   vehicle_type?: VehicleType;
   amount?: number;
+  payment_method?: PaymentMethod;
   description: string;
 }
 

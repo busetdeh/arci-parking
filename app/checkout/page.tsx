@@ -13,8 +13,8 @@ import {
   formatDateTime,
   DEFAULT_SETTINGS,
 } from '@/lib/storage';
-import { UserAccount, ParkingRecord, ParkingSettings, VehicleType } from '@/lib/types';
-import { Search, LogOut, CheckCircle2, Car, Bike, AlertTriangle, Clock, PlusCircle, X } from 'lucide-react';
+import { UserAccount, ParkingRecord, ParkingSettings, VehicleType, PaymentMethod } from '@/lib/types';
+import { Search, LogOut, CheckCircle2, Car, Bike, AlertTriangle, Clock, PlusCircle, X, QrCode, Banknote } from 'lucide-react';
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -31,6 +31,7 @@ export default function CheckoutPage() {
   const [showEmergencyModal, setShowEmergencyModal] = useState(false);
   const [emergencyPlate, setEmergencyPlate] = useState('');
   const [emergencyType, setEmergencyType] = useState<VehicleType>('mobil');
+  const [emergencyPaymentMethod, setEmergencyPaymentMethod] = useState<PaymentMethod>('CASH');
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -124,6 +125,7 @@ export default function CheckoutPage() {
       plate_number: emergencyPlate,
       vehicle_type: emergencyType,
       fee: fee,
+      payment_method: emergencyPaymentMethod,
       exit_officer: user ? user.name : 'Gate Keluar',
     });
 
@@ -271,6 +273,14 @@ export default function CheckoutPage() {
                     <span className="flex items-center gap-1 text-emerald-400 font-semibold">
                       <CheckCircle2 className="w-3.5 h-3.5" /> Lunas {formatIDR(record.fee)}
                     </span>
+                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                      record.payment_method === 'QRIS'
+                        ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+                        : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                    }`}>
+                      {record.payment_method === 'QRIS' ? <QrCode className="w-3 h-3" /> : <Banknote className="w-3 h-3" />}
+                      {record.payment_method === 'QRIS' ? 'QRIS' : 'TUNAI'}
+                    </span>
                     <span className="flex items-center gap-1">
                       <Clock className="w-3.5 h-3.5" /> Masuk: {formatDateTime(record.entry_time)}
                     </span>
@@ -328,6 +338,36 @@ export default function CheckoutPage() {
                   required
                   className="w-full py-3 px-4 bg-slate-950 border border-slate-700 rounded-xl text-lg font-bold text-white uppercase focus:outline-none focus:border-amber-500"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Metode Pembayaran
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEmergencyPaymentMethod('CASH')}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 ${
+                      emergencyPaymentMethod === 'CASH'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    <Banknote className="w-4 h-4" /> Tunai
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEmergencyPaymentMethod('QRIS')}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 ${
+                      emergencyPaymentMethod === 'QRIS'
+                        ? 'bg-sky-600 text-white'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    <QrCode className="w-4 h-4" /> QRIS
+                  </button>
+                </div>
               </div>
 
               <div>

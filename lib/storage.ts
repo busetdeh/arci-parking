@@ -11,7 +11,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
-import { UserAccount, ParkingRecord, ParkingSettings, SummaryStats, VehicleType, ActivityLog, ActionType } from './types';
+import { UserAccount, ParkingRecord, ParkingSettings, SummaryStats, VehicleType, ActivityLog, ActionType, PaymentMethod } from './types';
 
 export const DEFAULT_USERS: UserAccount[] = [
   { id: 'u-admin', username: 'admin', password: '123', name: 'Koordinator Parkir', role: 'admin' },
@@ -318,10 +318,12 @@ export async function createParkingRecord(params: {
   plate_number: string;
   vehicle_type: VehicleType;
   fee: number;
+  payment_method?: PaymentMethod;
   entry_officer: string;
 }): Promise<ParkingRecord> {
   const cleanPlate = formatPlateNumber(params.plate_number);
   const numbersOnly = extractNumbersOnly(cleanPlate);
+  const method: PaymentMethod = params.payment_method || 'CASH';
 
   const newRecord: ParkingRecord = {
     id: 'prk_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
@@ -329,7 +331,7 @@ export async function createParkingRecord(params: {
     plate_numbers_only: numbersOnly,
     vehicle_type: params.vehicle_type,
     fee: params.fee,
-    payment_method: 'CASH',
+    payment_method: method,
     status: 'PARKED',
     entry_time: Date.now(),
     exit_time: null,
@@ -356,7 +358,8 @@ export async function createParkingRecord(params: {
     plate_number: cleanPlate,
     vehicle_type: params.vehicle_type,
     amount: params.fee,
-    description: `Petugas ${params.entry_officer} input kendaraan ${cleanPlate} (${params.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'}) - ${formatIDR(params.fee)}`,
+    payment_method: method,
+    description: `Petugas ${params.entry_officer} input kendaraan ${cleanPlate} (${params.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'}) - ${formatIDR(params.fee)} [${method}]`,
   });
 
   // Simpan ke Firestore jika aktif
@@ -430,11 +433,13 @@ export async function emergencyPayAndExit(params: {
   plate_number: string;
   vehicle_type: VehicleType;
   fee: number;
+  payment_method?: PaymentMethod;
   exit_officer: string;
 }): Promise<ParkingRecord> {
   const cleanPlate = formatPlateNumber(params.plate_number);
   const numbersOnly = extractNumbersOnly(cleanPlate);
   const now = Date.now();
+  const method: PaymentMethod = params.payment_method || 'CASH';
 
   const emergencyRecord: ParkingRecord = {
     id: 'prk_emg_' + now + '_' + Math.random().toString(36).substring(2, 7),
@@ -442,11 +447,11 @@ export async function emergencyPayAndExit(params: {
     plate_numbers_only: numbersOnly,
     vehicle_type: params.vehicle_type,
     fee: params.fee,
-    payment_method: 'CASH',
+    payment_method: method,
     status: 'EXITED',
     entry_time: now,
     exit_time: now,
-    entry_officer: params.exit_officer + ' (Bayar di Pintu Keluar)',
+    entry_officer: params.exit_officer + ` (Bayar di Pintu Keluar - ${method})`,
     exit_officer: params.exit_officer,
   };
 
@@ -468,7 +473,8 @@ export async function emergencyPayAndExit(params: {
     plate_number: cleanPlate,
     vehicle_type: params.vehicle_type,
     amount: params.fee,
-    description: `Petugas ${params.exit_officer} tagih darurat di pintu keluar untuk ${cleanPlate} (${params.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'}) - ${formatIDR(params.fee)}`,
+    payment_method: method,
+    description: `Petugas ${params.exit_officer} tagih darurat di pintu keluar untuk ${cleanPlate} (${params.vehicle_type === 'mobil' ? 'Mobil' : 'Motor'}) - ${formatIDR(params.fee)} [${method}]`,
   });
 
   if (isFirebaseConfigured && db) {
@@ -567,6 +573,8 @@ export function calculateSummaryStats(records: ParkingRecord[]): SummaryStats {
   let totalParked = 0;
   let totalExited = 0;
   let totalRevenue = 0;
+  let cashRevenue = 0;
+  let qrisRevenue = 0;
   let carRevenue = 0;
   let bikeRevenue = 0;
   let carCount = 0;
@@ -579,14 +587,21 @@ export function calculateSummaryStats(records: ParkingRecord[]): SummaryStats {
       totalExited++;
     }
 
-    totalRevenue += r.fee || 0;
+    const fee = r.fee || 0;
+    totalRevenue += fee;
+
+    if (r.payment_method === 'QRIS') {
+      qrisRevenue += fee;
+    } else {
+      cashRevenue += fee;
+    }
 
     if (r.vehicle_type === 'mobil') {
       carCount++;
-      carRevenue += r.fee || 0;
+      carRevenue += fee;
     } else {
       bikeCount++;
-      bikeRevenue += r.fee || 0;
+      bikeRevenue += fee;
     }
   }
 
@@ -595,6 +610,8 @@ export function calculateSummaryStats(records: ParkingRecord[]): SummaryStats {
     totalExited,
     totalVehicles: records.length,
     totalRevenue,
+    cashRevenue,
+    qrisRevenue,
     carRevenue,
     bikeRevenue,
     carCount,
@@ -667,6 +684,7 @@ export async function addActivityLog(params: {
   plate_number?: string;
   vehicle_type?: VehicleType;
   amount?: number;
+  payment_method?: PaymentMethod;
   description: string;
 }): Promise<ActivityLog> {
   const newLog: ActivityLog = {
@@ -677,6 +695,7 @@ export async function addActivityLog(params: {
     plate_number: params.plate_number,
     vehicle_type: params.vehicle_type,
     amount: params.amount,
+    payment_method: params.payment_method,
     description: params.description,
   };
 
