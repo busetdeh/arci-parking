@@ -15,7 +15,7 @@ import {
   DEFAULT_SETTINGS,
 } from '@/lib/storage';
 import { UserAccount, VehicleType, ParkingSettings, ParkingRecord, PaymentMethod } from '@/lib/types';
-import { Car, Bike, Truck, UtensilsCrossed, CheckCircle2, History, Banknote, Sparkles, AlertCircle, QrCode, X, Eye } from 'lucide-react';
+import { Car, Bike, Truck, CheckCircle2, History, Banknote, Sparkles, AlertCircle, QrCode, X, Eye } from 'lucide-react';
 
 function CheckinContent() {
   const router = useRouter();
@@ -114,8 +114,6 @@ function CheckinContent() {
         return settings.bike_fee;
       case 'box':
         return settings.box_fee || 30000;
-      case 'foodtruck':
-        return settings.foodtruck_fee || 50000;
       default:
         return settings.car_fee;
     }
@@ -186,8 +184,8 @@ function CheckinContent() {
       />
 
       <main className="flex-1 max-w-xl w-full mx-auto p-4 flex flex-col justify-start">
-        {/* Vehicle Type Selector (Mobil, Motor, Mobil Box, Food Truck) */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4 bg-slate-900/80 p-1.5 rounded-2xl border border-slate-800">
+        {/* Vehicle Type Selector (Mobil, Motor, Mobil Box / Food Truck) */}
+        <div className="grid grid-cols-3 gap-2 mb-4 bg-slate-900/80 p-1.5 rounded-2xl border border-slate-800">
           <button
             type="button"
             onClick={() => {
@@ -233,23 +231,7 @@ function CheckinContent() {
             }`}
           >
             <Truck className="w-4 h-4 shrink-0" />
-            <span className="truncate">Box/Barang ({formatIDR(settings.box_fee || 30000)})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setVehicleType('foodtruck');
-              inputRef.current?.focus();
-            }}
-            className={`py-2.5 px-2 rounded-xl font-bold text-xs flex flex-col sm:flex-row items-center justify-center gap-1.5 transition-all cursor-pointer ${
-              vehicleType === 'foodtruck'
-                ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/30 ring-1 ring-purple-400'
-                : 'text-slate-400 hover:text-white hover:bg-slate-800'
-            }`}
-          >
-            <UtensilsCrossed className="w-4 h-4 shrink-0" />
-            <span className="truncate">Food Truck ({formatIDR(settings.foodtruck_fee || 50000)})</span>
+            <span className="truncate">Box / Food Truck ({formatIDR(settings.box_fee || 30000)})</span>
           </button>
         </div>
 

@@ -15,7 +15,7 @@ import {
   DEFAULT_SETTINGS,
 } from '@/lib/storage';
 import { UserAccount, ParkingRecord, ParkingSettings, VehicleType, PaymentMethod } from '@/lib/types';
-import { Search, LogOut, CheckCircle2, Car, Bike, Truck, UtensilsCrossed, AlertTriangle, Clock, PlusCircle, X, QrCode, Banknote } from 'lucide-react';
+import { Search, LogOut, CheckCircle2, Car, Bike, Truck, AlertTriangle, Clock, PlusCircle, X, QrCode, Banknote } from 'lucide-react';
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -132,8 +132,6 @@ export default function CheckoutPage() {
         return settings.bike_fee;
       case 'box':
         return settings.box_fee ?? 30000;
-      case 'foodtruck':
-        return settings.foodtruck_fee ?? 50000;
       case 'mobil':
       default:
         return settings.car_fee;
@@ -306,15 +304,12 @@ export default function CheckoutPage() {
                           ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                           : record.vehicle_type === 'motor'
                           ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
-                          : record.vehicle_type === 'box'
-                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                          : 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
+                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                       }`}
                     >
                       {record.vehicle_type === 'mobil' && <Car className="w-3 h-3" />}
                       {record.vehicle_type === 'motor' && <Bike className="w-3 h-3" />}
-                      {record.vehicle_type === 'box' && <Truck className="w-3 h-3" />}
-                      {record.vehicle_type === 'foodtruck' && <UtensilsCrossed className="w-3 h-3" />}
+                      {(record.vehicle_type === 'box' || (record.vehicle_type as string) === 'foodtruck') && <Truck className="w-3 h-3" />}
                       {formatVehicleType(record.vehicle_type)}
                     </span>
                   </div>
@@ -424,11 +419,11 @@ export default function CheckoutPage() {
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
                   Jenis Kendaraan
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => setEmergencyType('mobil')}
-                    className={`py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                    className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
                       emergencyType === 'mobil'
                         ? 'bg-emerald-600 text-white shadow-md'
                         : 'bg-slate-800 text-slate-400 hover:text-white'
@@ -440,7 +435,7 @@ export default function CheckoutPage() {
                   <button
                     type="button"
                     onClick={() => setEmergencyType('motor')}
-                    className={`py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                    className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
                       emergencyType === 'motor'
                         ? 'bg-blue-600 text-white shadow-md'
                         : 'bg-slate-800 text-slate-400 hover:text-white'
@@ -452,26 +447,14 @@ export default function CheckoutPage() {
                   <button
                     type="button"
                     onClick={() => setEmergencyType('box')}
-                    className={`py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                    className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
                       emergencyType === 'box'
                         ? 'bg-amber-600 text-white shadow-md'
                         : 'bg-slate-800 text-slate-400 hover:text-white'
                     }`}
                   >
                     <Truck className="w-4 h-4 shrink-0" />
-                    <span>Box ({formatIDR(settings.box_fee ?? 30000)})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEmergencyType('foodtruck')}
-                    className={`py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-                      emergencyType === 'foodtruck'
-                        ? 'bg-purple-600 text-white shadow-md'
-                        : 'bg-slate-800 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    <UtensilsCrossed className="w-4 h-4 shrink-0" />
-                    <span>Food Truck ({formatIDR(settings.foodtruck_fee ?? 50000)})</span>
+                    <span>Box / Food Truck ({formatIDR(settings.box_fee ?? 30000)})</span>
                   </button>
                 </div>
               </div>

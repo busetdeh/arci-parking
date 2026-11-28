@@ -31,7 +31,6 @@ export const DEFAULT_SETTINGS: ParkingSettings = {
   car_fee: 20000,
   bike_fee: 10000,
   box_fee: 30000,
-  foodtruck_fee: 50000,
   event_name: 'Konser Musik 2026',
   updated_at: Date.now(),
 };
@@ -80,16 +79,15 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
 }
 
 // Helper: format nama jenis kendaraan
-export function formatVehicleType(type: VehicleType): string {
+export function formatVehicleType(type: VehicleType | string): string {
   switch (type) {
     case 'mobil':
       return 'Mobil';
     case 'motor':
       return 'Motor';
     case 'box':
-      return 'Mobil Box';
     case 'foodtruck':
-      return 'Food Truck';
+      return 'Mobil Box / Food Truck';
     default:
       return type;
   }
@@ -596,11 +594,9 @@ export function calculateSummaryStats(records: ParkingRecord[]): SummaryStats {
   let carRevenue = 0;
   let bikeRevenue = 0;
   let boxRevenue = 0;
-  let foodtruckRevenue = 0;
   let carCount = 0;
   let bikeCount = 0;
   let boxCount = 0;
-  let foodtruckCount = 0;
 
   for (const r of records) {
     if (r.status === 'PARKED') {
@@ -624,12 +620,9 @@ export function calculateSummaryStats(records: ParkingRecord[]): SummaryStats {
     } else if (r.vehicle_type === 'motor') {
       bikeCount++;
       bikeRevenue += fee;
-    } else if (r.vehicle_type === 'box') {
+    } else if (r.vehicle_type === 'box' || (r.vehicle_type as string) === 'foodtruck') {
       boxCount++;
       boxRevenue += fee;
-    } else if (r.vehicle_type === 'foodtruck') {
-      foodtruckCount++;
-      foodtruckRevenue += fee;
     }
   }
 
@@ -643,11 +636,9 @@ export function calculateSummaryStats(records: ParkingRecord[]): SummaryStats {
     carRevenue,
     bikeRevenue,
     boxRevenue,
-    foodtruckRevenue,
     carCount,
     bikeCount,
     boxCount,
-    foodtruckCount,
   };
 }
 

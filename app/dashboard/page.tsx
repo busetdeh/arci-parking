@@ -25,7 +25,6 @@ import {
   Car,
   Bike,
   Truck,
-  UtensilsCrossed,
   LogOut,
   Download,
   Settings,
@@ -72,7 +71,6 @@ export default function DashboardPage() {
   const [carFeeInput, setCarFeeInput] = useState<number>(20000);
   const [bikeFeeInput, setBikeFeeInput] = useState<number>(10000);
   const [boxFeeInput, setBoxFeeInput] = useState<number>(30000);
-  const [foodtruckFeeInput, setFoodtruckFeeInput] = useState<number>(50000);
   const [settingsSaved, setSettingsSaved] = useState(false);
 
   // New user form state
@@ -98,7 +96,6 @@ export default function DashboardPage() {
       setCarFeeInput(s.car_fee);
       setBikeFeeInput(s.bike_fee);
       setBoxFeeInput(s.box_fee ?? 30000);
-      setFoodtruckFeeInput(s.foodtruck_fee ?? 50000);
     });
 
     const unsubParkings = subscribeParkings((all) => setRecords(all));
@@ -114,11 +111,11 @@ export default function DashboardPage() {
   const stats = calculateSummaryStats(records);
 
   // Breakdown Uang per Petugas Masuk untuk rekonsiliasi kas
-  const officerBreakdown: Record<string, { count: number; total: number; cash: number; qris: number; mobil: number; motor: number; box: number; foodtruck: number }> = {};
+  const officerBreakdown: Record<string, { count: number; total: number; cash: number; qris: number; mobil: number; motor: number; box: number }> = {};
   for (const r of records) {
     const officer = r.entry_officer || 'Tidak Diketahui';
     if (!officerBreakdown[officer]) {
-      officerBreakdown[officer] = { count: 0, total: 0, cash: 0, qris: 0, mobil: 0, motor: 0, box: 0, foodtruck: 0 };
+      officerBreakdown[officer] = { count: 0, total: 0, cash: 0, qris: 0, mobil: 0, motor: 0, box: 0 };
     }
     const fee = r.fee || 0;
     officerBreakdown[officer].count++;
@@ -130,8 +127,7 @@ export default function DashboardPage() {
     }
     if (r.vehicle_type === 'mobil') officerBreakdown[officer].mobil++;
     if (r.vehicle_type === 'motor') officerBreakdown[officer].motor++;
-    if (r.vehicle_type === 'box') officerBreakdown[officer].box++;
-    if (r.vehicle_type === 'foodtruck') officerBreakdown[officer].foodtruck++;
+    if (r.vehicle_type === 'box' || (r.vehicle_type as string) === 'foodtruck') officerBreakdown[officer].box++;
   }
 
   // Filtered transactions
@@ -157,7 +153,6 @@ export default function DashboardPage() {
       car_fee: Number(carFeeInput),
       bike_fee: Number(bikeFeeInput),
       box_fee: Number(boxFeeInput),
-      foodtruck_fee: Number(foodtruckFeeInput),
     });
     setSettingsSaved(true);
     setTimeout(() => setSettingsSaved(false), 3000);
@@ -291,11 +286,10 @@ export default function DashboardPage() {
                   <span className="text-amber-300 font-bold">Tunai: {formatIDR(stats.cashRevenue)}</span>
                   <span className="text-sky-300 font-bold">QRIS: {formatIDR(stats.qrisRevenue)}</span>
                 </div>
-                <div className="grid grid-cols-2 gap-1 text-[10px] text-slate-400 pt-1">
+                <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1">
                   <span>Mobil: {formatIDR(stats.carRevenue)}</span>
                   <span>Motor: {formatIDR(stats.bikeRevenue)}</span>
-                  <span>Box: {formatIDR(stats.boxRevenue)}</span>
-                  <span>Food Truck: {formatIDR(stats.foodtruckRevenue)}</span>
+                  <span>Box/Food Truck: {formatIDR(stats.boxRevenue)}</span>
                 </div>
               </div>
 
@@ -336,8 +330,8 @@ export default function DashboardPage() {
                 <div className="text-2xl sm:text-3xl font-black text-white mb-2">
                   {stats.totalVehicles}
                 </div>
-                <div className="text-[10px] sm:text-[11px] text-slate-400 leading-relaxed">
-                  Mobil ({stats.carCount}) &bull; Motor ({stats.bikeCount}) &bull; Box ({stats.boxCount}) &bull; Food Truck ({stats.foodtruckCount})
+                <div className="text-[11px] text-slate-400 leading-relaxed">
+                  Mobil ({stats.carCount}) &bull; Motor ({stats.bikeCount}) &bull; Box/Food Truck ({stats.boxCount})
                 </div>
               </div>
             </div>
@@ -385,11 +379,10 @@ export default function DashboardPage() {
                       <span className="font-bold text-sky-400">{formatIDR(data.qris)}</span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-1 text-[10px] text-slate-400 pt-2 border-t border-slate-800">
+                    <div className="flex items-center justify-between text-[11px] text-slate-400 pt-2 border-t border-slate-800">
                       <span>Mobil: {data.mobil}</span>
                       <span>Motor: {data.motor}</span>
-                      <span>Box: {data.box || 0}</span>
-                      <span>Food Truck: {data.foodtruck || 0}</span>
+                      <span>Box/Food Truck: {data.box || 0}</span>
                     </div>
                   </div>
                 ))}
@@ -460,13 +453,7 @@ export default function DashboardPage() {
                     onClick={() => setTypeFilter('box')}
                     className={`px-2.5 py-1 rounded-lg font-medium ${typeFilter === 'box' ? 'bg-amber-600 text-white' : 'text-slate-400'}`}
                   >
-                    Box
-                  </button>
-                  <button
-                    onClick={() => setTypeFilter('foodtruck')}
-                    className={`px-2.5 py-1 rounded-lg font-medium ${typeFilter === 'foodtruck' ? 'bg-purple-600 text-white' : 'text-slate-400'}`}
-                  >
-                    Food Truck
+                    Box / Food Truck
                   </button>
                 </div>
 
@@ -529,15 +516,12 @@ export default function DashboardPage() {
                                   ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                                   : r.vehicle_type === 'motor'
                                   ? 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
-                                  : r.vehicle_type === 'box'
-                                  ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
-                                  : 'bg-purple-500/10 text-purple-400 border border-purple-500/20'
+                                  : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
                               }`}
                             >
                               {r.vehicle_type === 'mobil' && <Car className="w-3 h-3" />}
                               {r.vehicle_type === 'motor' && <Bike className="w-3 h-3" />}
-                              {r.vehicle_type === 'box' && <Truck className="w-3 h-3" />}
-                              {r.vehicle_type === 'foodtruck' && <UtensilsCrossed className="w-3 h-3" />}
+                              {(r.vehicle_type === 'box' || (r.vehicle_type as string) === 'foodtruck') && <Truck className="w-3 h-3" />}
                               {formatVehicleType(r.vehicle_type)}
                             </span>
                           </td>
@@ -854,27 +838,12 @@ export default function DashboardPage() {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider flex items-center gap-1.5">
-                  <Truck className="w-4 h-4 text-amber-400" /> Tarif Flat Mobil Box / Barang (Rp)
+                  <Truck className="w-4 h-4 text-amber-400" /> Tarif Flat Mobil Box / Food Truck (Rp)
                 </label>
                 <input
                   type="number"
                   value={boxFeeInput}
                   onChange={(e) => setBoxFeeInput(Number(e.target.value))}
-                  min={0}
-                  step={1000}
-                  required
-                  className="w-full py-3 px-4 bg-slate-950 border border-slate-800 rounded-xl text-white text-sm focus:outline-none focus:border-emerald-500 font-mono font-bold"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider flex items-center gap-1.5">
-                  <UtensilsCrossed className="w-4 h-4 text-purple-400" /> Tarif Flat Food Truck (Rp)
-                </label>
-                <input
-                  type="number"
-                  value={foodtruckFeeInput}
-                  onChange={(e) => setFoodtruckFeeInput(Number(e.target.value))}
                   min={0}
                   step={1000}
                   required
