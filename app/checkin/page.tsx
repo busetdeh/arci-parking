@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useTransition, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Navbar from '@/components/Navbar';
+import VisitorQrModal from '@/components/VisitorQrModal';
 import {
   getSession,
   subscribeSettings,
@@ -32,6 +33,9 @@ function CheckinContent() {
   // Payment Method selection: CASH vs QRIS
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
   const [showQrisModal, setShowQrisModal] = useState(false);
+
+  // Visitor QR Ticket modal after successful check-in
+  const [activeVisitorQr, setActiveVisitorQr] = useState<ParkingRecord | null>(null);
 
   // Input states
   const [plateNumber, setPlateNumber] = useState('');
@@ -169,6 +173,7 @@ function CheckinContent() {
 
         playSuccessSound();
         setLastSubmitted(newRecord);
+        setActiveVisitorQr(newRecord);
         setPlateNumber('');
 
         // Refocus immediately for next car
@@ -268,8 +273,18 @@ function CheckinContent() {
                 </div>
               </div>
             </div>
-            <div className="text-right text-xs text-emerald-400 font-mono">
-              {new Date(lastSubmitted.entry_time).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+            <div className="flex flex-col items-end gap-1.5 shrink-0">
+              <div className="text-right text-xs text-emerald-400 font-mono">
+                {new Date(lastSubmitted.entry_time).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveVisitorQr(lastSubmitted)}
+                className="px-2.5 py-1 rounded-lg bg-white text-slate-950 hover:bg-emerald-100 font-black text-[11px] flex items-center gap-1 shadow cursor-pointer"
+              >
+                <QrCode className="w-3.5 h-3.5" />
+                <span>QR Tiket</span>
+              </button>
             </div>
           </div>
         )}
@@ -448,15 +463,25 @@ function CheckinContent() {
                         {formatVehicleType(r.vehicle_type)} &bull; {formatDateTime(r.entry_time)}
                       </div>
                     </div>
-                    <div className="text-right">
-                      <div className="font-bold text-white">{formatIDR(r.fee)}</div>
-                      <span className={`text-[9px] px-1.5 py-0.5 rounded font-semibold ${
-                        r.payment_method === 'QRIS'
-                          ? 'bg-sky-500/20 text-sky-300'
-                          : 'bg-emerald-500/20 text-emerald-300'
-                      }`}>
-                        {r.payment_method === 'QRIS' ? 'QRIS' : 'TUNAI'}
-                      </span>
+                    <div className="text-right flex items-center gap-2.5">
+                      <div>
+                        <div className="font-bold text-white">{formatIDR(r.fee)}</div>
+                        <span className={`text-[9px] px-1.5 py-0.5 rounded font-semibold ${
+                          r.payment_method === 'QRIS'
+                            ? 'bg-sky-500/20 text-sky-300'
+                            : 'bg-emerald-500/20 text-emerald-300'
+                        }`}>
+                          {r.payment_method === 'QRIS' ? 'QRIS' : 'TUNAI'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveVisitorQr(r)}
+                        title="Tampilkan QR Tiket"
+                        className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-400 cursor-pointer"
+                      >
+                        <QrCode className="w-4 h-4" />
+                      </button>
                     </div>
                   </div>
                 ))
@@ -557,6 +582,18 @@ function CheckinContent() {
           </div>
         </div>
       )}
+
+      {/* Visitor QR Ticket Modal (Ready to photograph by visitor) */}
+      <VisitorQrModal
+        record={activeVisitorQr}
+        eventName={settings.event_name}
+        onClose={() => {
+          setActiveVisitorQr(null);
+          setTimeout(() => {
+            inputRef.current?.focus();
+          }, 50);
+        }}
+      />
     </div>
   );
 }

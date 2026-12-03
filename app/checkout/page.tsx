@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useTransition } from 'react';
+import React, { useState, useEffect, useRef, useTransition, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import Navbar from '@/components/Navbar';
+import QrScannerModal from '@/components/QrScannerModal';
+import { parseParkingQRPayload } from '@/lib/qr';
 import {
   getSession,
   subscribeSettings,
@@ -15,7 +17,7 @@ import {
   DEFAULT_SETTINGS,
 } from '@/lib/storage';
 import { UserAccount, ParkingRecord, ParkingSettings, VehicleType, PaymentMethod } from '@/lib/types';
-import { Search, LogOut, CheckCircle2, Car, Bike, Truck, AlertTriangle, Clock, PlusCircle, X, QrCode, Banknote } from 'lucide-react';
+import { Search, LogOut, CheckCircle2, Car, Bike, Truck, AlertTriangle, Clock, PlusCircle, X, QrCode, Banknote, Camera, ShieldCheck } from 'lucide-react';
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -34,7 +36,18 @@ export default function CheckoutPage() {
   const [emergencyType, setEmergencyType] = useState<VehicleType>('mobil');
   const [emergencyPaymentMethod, setEmergencyPaymentMethod] = useState<PaymentMethod>('CASH');
 
+  // QR Scanner & Validation Feedback
+  const [showScannerModal, setShowScannerModal] = useState(false);
+  const [scanFeedback, setScanFeedback] = useState<{
+    status: 'VALID' | 'ALREADY_EXITED' | 'NOT_FOUND' | 'INVALID';
+    plateNumber?: string;
+    record?: ParkingRecord;
+    message: string;
+  } | null>(null);
+
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const recordsRef = useRef<ParkingRecord[]>(records);
+  recordsRef.current = records;
 
   // Audio success feedback
   const playCheckoutSound = () => {
@@ -118,6 +131,7 @@ export default function CheckoutPage() {
         }
         playCheckoutSound();
         setLastExited(record);
+        setScanFeedback(null);
         setSearchQuery('');
         setTimeout(() => {
           searchInputRef.current?.focus();
@@ -125,6 +139,63 @@ export default function CheckoutPage() {
       }
     });
   };
+
+  const handleQrScanSuccess = useCallback((decodedText: string) => {
+    setShowScannerModal(false);
+    playCheckoutSound();
+
+    if (typeof window !== 'undefined' && 'vibrate' in navigator) {
+      try {
+        navigator.vibrate([50, 30, 50]);
+      } catch {
+        // vibration
+      }
+    }
+
+    const parsed = parseParkingQRPayload(decodedText);
+    if (!parsed.valid) {
+      setScanFeedback({
+        status: 'INVALID',
+        message: 'QR Code ini bukan Tiket Parkir ARCI yang valid.',
+      });
+      return;
+    }
+
+    const plate = parsed.plateNumber || '';
+    const cleanTargetPlate = plate.replace(/\s+/g, '');
+    setSearchQuery(plate);
+
+    const allRecords = recordsRef.current;
+    const matched =
+      allRecords.find((r) => r.id === parsed.recordId) ||
+      allRecords.find((r) => r.plate_number.replace(/\s+/g, '') === cleanTargetPlate);
+
+    if (!matched) {
+      setScanFeedback({
+        status: 'NOT_FOUND',
+        plateNumber: plate,
+        message: `QR Valid (${plate}), tetapi data masuk belum tercatat/tersinkron di perangkat ini.`,
+      });
+      return;
+    }
+
+    if (matched.status === 'EXITED') {
+      setScanFeedback({
+        status: 'ALREADY_EXITED',
+        plateNumber: matched.plate_number,
+        record: matched,
+        message: 'PERHATIAN: Tiket QR ini sudah dipakai keluar sebelumnya!',
+      });
+      return;
+    }
+
+    setScanFeedback({
+      status: 'VALID',
+      plateNumber: matched.plate_number,
+      record: matched,
+      message: 'Tiket QR Valid & Terverifikasi Masuk!',
+    });
+  }, []);
 
   const getEmergencyFee = (type: VehicleType) => {
     switch (type) {
@@ -195,42 +266,133 @@ export default function CheckoutPage() {
           </div>
         )}
 
-        {/* Big Search Box */}
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 shadow-2xl mb-4">
+        {/* Big Search Box + QR Scan Button */}
+        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 shadow-2xl mb-4">
           <label className="block text-xs font-bold text-slate-300 mb-2 uppercase tracking-wider flex items-center justify-between">
             <span className="flex items-center gap-1.5">
-              <Search className="w-4 h-4 text-amber-400" /> Cari Plat Nomor Keluar
+              <Search className="w-4 h-4 text-amber-400" /> Cari Nopol / Scan QR Tiket
             </span>
             <span className="text-[11px] text-slate-400 font-normal">
-              Cukup ketik 3–4 digit angka
+              Ketik 3–4 digit atau scan
             </span>
           </label>
 
-          <div className="relative">
-            <Search className="w-6 h-6 text-slate-500 absolute left-4 top-1/2 -translate-y-1/2" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value.toUpperCase())}
-              placeholder="Ketik angka / nopol (misal: 1234)"
-              autoFocus
-              className="w-full pl-13 pr-10 py-4 bg-slate-950 border-2 border-slate-700 rounded-2xl text-xl sm:text-2xl font-black tracking-wider text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-500 focus:ring-4 focus:ring-amber-500/20 transition-all uppercase"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  searchInputRef.current?.focus();
+          <div className="flex gap-2 items-stretch">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-5 h-5 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value.toUpperCase());
+                  if (scanFeedback) setScanFeedback(null);
                 }}
-                className="absolute right-3.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            )}
+                placeholder="Ketik angka / nopol (misal: 1234)"
+                autoFocus
+                className="w-full pl-11 pr-9 py-3.5 sm:py-4 bg-slate-950 border-2 border-slate-700 rounded-2xl text-lg sm:text-xl font-black tracking-wider text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-500 focus:ring-4 focus:ring-amber-500/20 transition-all uppercase"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setScanFeedback(null);
+                    searchInputRef.current?.focus();
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-white"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowScannerModal(true)}
+              className="px-4 sm:px-5 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 active:scale-95 text-slate-950 font-black text-xs sm:text-sm flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 shadow-lg shadow-amber-500/25 shrink-0 cursor-pointer transition-all"
+            >
+              <Camera className="w-5 h-5" />
+              <span>SCAN QR</span>
+            </button>
           </div>
         </div>
+
+        {/* QR Scan Validation Result Card */}
+        {scanFeedback && (
+          <div
+            className={`mb-4 p-4 rounded-2xl border-2 shadow-xl animate-in fade-in slide-in-from-top-2 duration-150 ${
+              scanFeedback.status === 'VALID'
+                ? 'bg-emerald-950/90 border-emerald-500 text-emerald-100'
+                : scanFeedback.status === 'NOT_FOUND'
+                ? 'bg-amber-950/80 border-amber-500 text-amber-100'
+                : 'bg-red-950/90 border-red-500 text-red-100'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-2 mb-2">
+              <div className="flex items-center gap-2 font-black text-sm">
+                {scanFeedback.status === 'VALID' ? (
+                  <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
+                )}
+                <span>{scanFeedback.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setScanFeedback(null)}
+                className="p-1 rounded-lg text-slate-300 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {scanFeedback.record && scanFeedback.status === 'VALID' && (
+              <div className="mt-2 pt-2 border-t border-emerald-500/30 flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-2xl font-black text-white tracking-wider">
+                    {scanFeedback.record.plate_number}
+                  </div>
+                  <div className="text-xs text-emerald-200/90">
+                    {formatVehicleType(scanFeedback.record.vehicle_type)} &bull; Lunas {formatIDR(scanFeedback.record.fee)} ({scanFeedback.record.payment_method || 'CASH'})
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => handleCheckout(scanFeedback.record!)}
+                  className="px-4 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs sm:text-sm flex items-center gap-1.5 shadow-lg shrink-0 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>IZINKAN KELUAR</span>
+                </button>
+              </div>
+            )}
+
+            {scanFeedback.record && scanFeedback.status === 'ALREADY_EXITED' && (
+              <div className="mt-1 text-xs text-red-200/90">
+                Plat <strong>{scanFeedback.record.plate_number}</strong> sudah keluar pada{' '}
+                {formatDateTime(scanFeedback.record.exit_time || 0)} ({scanFeedback.record.exit_officer || 'Gate Keluar'}).
+              </div>
+            )}
+
+            {scanFeedback.status === 'NOT_FOUND' && scanFeedback.plateNumber && (
+              <div className="mt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmergencyPlate(scanFeedback.plateNumber || '');
+                    setShowEmergencyModal(true);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  <span>Tagih {scanFeedback.plateNumber} di Pintu Keluar</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Results List */}
         <div className="space-y-3">
@@ -498,6 +660,13 @@ export default function CheckoutPage() {
           </div>
         </div>
       )}
+
+      {/* QR Ticket Scanner Modal */}
+      <QrScannerModal
+        open={showScannerModal}
+        onClose={() => setShowScannerModal(false)}
+        onScanSuccess={handleQrScanSuccess}
+      />
     </div>
   );
 }
