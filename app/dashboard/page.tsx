@@ -68,9 +68,9 @@ export default function DashboardPage() {
 
   // Dynamic fee form states
   const [eventNameInput, setEventNameInput] = useState('');
-  const [carFeeInput, setCarFeeInput] = useState<number>(20000);
-  const [bikeFeeInput, setBikeFeeInput] = useState<number>(10000);
-  const [boxFeeInput, setBoxFeeInput] = useState<number>(30000);
+  const [carFeeInput, setCarFeeInput] = useState<number>(5000);
+  const [bikeFeeInput, setBikeFeeInput] = useState<number>(3000);
+  const [boxFeeInput, setBoxFeeInput] = useState<number>(25000);
   const [settingsSaved, setSettingsSaved] = useState(false);
 
   // New user form state
@@ -881,7 +881,7 @@ export default function DashboardPage() {
                       type="text"
                       value={newName}
                       onChange={(e) => setNewName(e.target.value)}
-                      placeholder="Contoh: Gate Mobil 5"
+                      placeholder="Contoh: Gate Mobil 11"
                       required
                       className="w-full py-2.5 px-3 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500"
                     />
@@ -895,7 +895,7 @@ export default function DashboardPage() {
                       type="text"
                       value={newUsername}
                       onChange={(e) => setNewUsername(e.target.value)}
-                      placeholder="Contoh: mobil5"
+                      placeholder="Contoh: mobil11"
                       required
                       className="w-full py-2.5 px-3 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500"
                     />

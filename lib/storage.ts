@@ -19,18 +19,30 @@ export const DEFAULT_USERS: UserAccount[] = [
   { id: 'u-m2', username: 'mobil2', password: '123', name: 'Gate Mobil 2', role: 'checkin_car' },
   { id: 'u-m3', username: 'mobil3', password: '123', name: 'Gate Mobil 3', role: 'checkin_car' },
   { id: 'u-m4', username: 'mobil4', password: '123', name: 'Gate Mobil 4', role: 'checkin_car' },
+  { id: 'u-m5', username: 'mobil5', password: '123', name: 'Gate Mobil 5', role: 'checkin_car' },
+  { id: 'u-m6', username: 'mobil6', password: '123', name: 'Gate Mobil 6', role: 'checkin_car' },
+  { id: 'u-m7', username: 'mobil7', password: '123', name: 'Gate Mobil 7', role: 'checkin_car' },
+  { id: 'u-m8', username: 'mobil8', password: '123', name: 'Gate Mobil 8', role: 'checkin_car' },
+  { id: 'u-m9', username: 'mobil9', password: '123', name: 'Gate Mobil 9', role: 'checkin_car' },
+  { id: 'u-m10', username: 'mobil10', password: '123', name: 'Gate Mobil 10', role: 'checkin_car' },
   { id: 'u-b1', username: 'motor1', password: '123', name: 'Gate Motor 1', role: 'checkin_bike' },
   { id: 'u-b2', username: 'motor2', password: '123', name: 'Gate Motor 2', role: 'checkin_bike' },
   { id: 'u-b3', username: 'motor3', password: '123', name: 'Gate Motor 3', role: 'checkin_bike' },
   { id: 'u-b4', username: 'motor4', password: '123', name: 'Gate Motor 4', role: 'checkin_bike' },
+  { id: 'u-b5', username: 'motor5', password: '123', name: 'Gate Motor 5', role: 'checkin_bike' },
+  { id: 'u-b6', username: 'motor6', password: '123', name: 'Gate Motor 6', role: 'checkin_bike' },
+  { id: 'u-b7', username: 'motor7', password: '123', name: 'Gate Motor 7', role: 'checkin_bike' },
+  { id: 'u-b8', username: 'motor8', password: '123', name: 'Gate Motor 8', role: 'checkin_bike' },
+  { id: 'u-b9', username: 'motor9', password: '123', name: 'Gate Motor 9', role: 'checkin_bike' },
+  { id: 'u-b10', username: 'motor10', password: '123', name: 'Gate Motor 10', role: 'checkin_bike' },
   { id: 'u-k1', username: 'keluar1', password: '123', name: 'Gate Keluar 1', role: 'checkout' },
   { id: 'u-k2', username: 'keluar2', password: '123', name: 'Gate Keluar 2', role: 'checkout' },
 ];
 
 export const DEFAULT_SETTINGS: ParkingSettings = {
-  car_fee: 20000,
-  bike_fee: 10000,
-  box_fee: 30000,
+  car_fee: 5000,
+  bike_fee: 3000,
+  box_fee: 25000,
   event_name: 'Konser Musik 2026',
   updated_at: Date.now(),
 };
@@ -132,7 +144,15 @@ export function getLocalUsers(): UserAccount[] {
       localStorage.setItem(LOCAL_STORAGE_USERS, JSON.stringify(DEFAULT_USERS));
       return DEFAULT_USERS;
     }
-    return JSON.parse(raw);
+    const stored: UserAccount[] = JSON.parse(raw);
+    const existingUsernames = new Set(stored.map(u => u.username.toLowerCase()));
+    const missingDefaults = DEFAULT_USERS.filter(u => !existingUsernames.has(u.username.toLowerCase()));
+    if (missingDefaults.length > 0) {
+      const merged = [...stored, ...missingDefaults];
+      localStorage.setItem(LOCAL_STORAGE_USERS, JSON.stringify(merged));
+      return merged;
+    }
+    return stored;
   } catch {
     return DEFAULT_USERS;
   }
