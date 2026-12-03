@@ -47,11 +47,11 @@ export const DEFAULT_SETTINGS: ParkingSettings = {
   updated_at: Date.now(),
 };
 
-const LOCAL_STORAGE_PARKINGS = 'event_parkings_v1';
+const LOCAL_STORAGE_PARKINGS = 'event_parkings_v2';
 const LOCAL_STORAGE_SETTINGS = 'event_settings_v1';
 const LOCAL_STORAGE_USERS = 'event_users_v1';
 const LOCAL_STORAGE_SESSION = 'event_session_v1';
-const LOCAL_STORAGE_LOGS = 'event_logs_v1';
+const LOCAL_STORAGE_LOGS = 'event_logs_v2';
 const FIREBASE_AUTH_TIMEOUT_MS = 5000;
 
 // Broadcast channel untuk auto-sync tab browser dalam mode lokal
@@ -582,8 +582,6 @@ export function subscribeParkings(callback: (records: ParkingRecord[]) => void):
     }
   };
 
-  fetchFromServer();
-
   if (isFirebaseConfigured && db) {
     const q = query(collection(db, 'parkings'), orderBy('entry_time', 'desc'));
     const unsub = onSnapshot(q, (snapshot) => {
@@ -598,6 +596,8 @@ export function subscribeParkings(callback: (records: ParkingRecord[]) => void):
     });
     return unsub;
   }
+
+  fetchFromServer();
 
   // Polling server API setiap 1.5 detik untuk sinkronisasi instan antar HP & Laptop
   const pollInterval = typeof window !== 'undefined' ? setInterval(fetchFromServer, 1500) : null;
@@ -812,8 +812,6 @@ export function subscribeActivityLogs(callback: (logs: ActivityLog[]) => void): 
     }
   };
 
-  fetchFromServer();
-
   if (isFirebaseConfigured && db) {
     const q = query(collection(db, 'activity_logs'), orderBy('timestamp', 'desc'));
     const unsub = onSnapshot(q, (snapshot) => {
@@ -828,6 +826,8 @@ export function subscribeActivityLogs(callback: (logs: ActivityLog[]) => void): 
     });
     return unsub;
   }
+
+  fetchFromServer();
 
   const pollInterval = typeof window !== 'undefined' ? setInterval(fetchFromServer, 2000) : null;
 
