@@ -8,6 +8,7 @@ import {
   query,
   where,
   orderBy,
+  limit,
   updateDoc,
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
@@ -436,7 +437,12 @@ export function getLocalParkings(): ParkingRecord[] {
 
 export function saveLocalParkings(records: ParkingRecord[]) {
   if (typeof window === 'undefined') return;
-  localStorage.setItem(LOCAL_STORAGE_PARKINGS, JSON.stringify(records));
+  try {
+    // Batasi cache localStorage ke 500 data terbaru agar tidak melebihi kuota 5MB browser
+    localStorage.setItem(LOCAL_STORAGE_PARKINGS, JSON.stringify(records.slice(0, 500)));
+  } catch (err) {
+    console.warn('localStorage quota warning:', err);
+  }
   notifyLocalChange();
 }
 
@@ -466,36 +472,31 @@ export async function createParkingRecord(params: {
     exit_officer: null,
   };
 
-  // Simpan ke local
+  // Simpan ke local cache (aman untuk offline)
   const current = getLocalParkings();
   saveLocalParkings([newRecord, ...current]);
 
-  // Simpan ke Server API Next.js (agar langsung sinkron ke semua device/HP & laptop)
-  if (typeof window !== 'undefined') {
-    fetch('/api/parkings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newRecord),
-    }).catch(() => {});
-  }
-
-  addActivityLog({
-    officer_name: params.entry_officer,
-    action_type: 'CHECK_IN',
-    plate_number: cleanPlate,
-    vehicle_type: params.vehicle_type,
-    amount: params.fee,
-    payment_method: method,
-    description: `Petugas ${params.entry_officer} input kendaraan ${cleanPlate} (${formatVehicleType(params.vehicle_type)}) - ${formatIDR(params.fee)} [${method}]`,
-  });
-
-  // Simpan ke Firestore jika aktif
   if (isFirebaseConfigured && db) {
     try {
       await setDoc(doc(db, 'parkings', newRecord.id), newRecord);
     } catch (err) {
       console.error('Firestore check-in write failed, stored locally:', err);
     }
+  } else if (typeof window !== 'undefined') {
+    fetch('/api/parkings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newRecord),
+    }).catch(() => {});
+    addActivityLog({
+      officer_name: params.entry_officer,
+      action_type: 'CHECK_IN',
+      plate_number: cleanPlate,
+      vehicle_type: params.vehicle_type,
+      amount: params.fee,
+      payment_method: method,
+      description: `Petugas ${params.entry_officer} input kendaraan ${cleanPlate} (${formatVehicleType(params.vehicle_type)}) - ${formatIDR(params.fee)} [${method}]`,
+    });
   }
 
   return newRecord;
@@ -503,21 +504,37 @@ export async function createParkingRecord(params: {
 
 // Check-out kendaraan
 export async function checkoutParkingRecord(id: string, exit_officer: string): Promise<boolean> {
+  const exitTime = Date.now();
   const current = getLocalParkings();
   const index = current.findIndex(p => p.id === id);
+
+  if (index !== -1) {
+    const updated: ParkingRecord = {
+      ...current[index],
+      status: 'EXITED',
+      exit_time: exitTime,
+      exit_officer,
+    };
+    current[index] = updated;
+    saveLocalParkings([...current]);
+  }
+
+  if (isFirebaseConfigured && db) {
+    try {
+      await updateDoc(doc(db, 'parkings', id), {
+        status: 'EXITED',
+        exit_time: exitTime,
+        exit_officer,
+      });
+      return true;
+    } catch (err) {
+      console.error('Firestore check-out update failed:', err);
+      return index !== -1;
+    }
+  }
+
   if (index === -1) return false;
 
-  const updated: ParkingRecord = {
-    ...current[index],
-    status: 'EXITED',
-    exit_time: Date.now(),
-    exit_officer: exit_officer,
-  };
-
-  current[index] = updated;
-  saveLocalParkings([...current]);
-
-  // Update ke Server API Next.js
   if (typeof window !== 'undefined') {
     fetch('/api/parkings', {
       method: 'PUT',
@@ -525,32 +542,21 @@ export async function checkoutParkingRecord(id: string, exit_officer: string): P
       body: JSON.stringify({
         id,
         status: 'EXITED',
-        exit_time: updated.exit_time,
+        exit_time: exitTime,
         exit_officer,
       }),
     }).catch(() => {});
   }
 
+  const target = current[index];
   addActivityLog({
     officer_name: exit_officer,
     action_type: 'CHECK_OUT',
-    plate_number: updated.plate_number,
-    vehicle_type: updated.vehicle_type,
-    amount: updated.fee,
-    description: `Petugas ${exit_officer} verifikasi keluar kendaraan ${updated.plate_number} (${formatVehicleType(updated.vehicle_type)})`,
+    plate_number: target.plate_number,
+    vehicle_type: target.vehicle_type,
+    amount: target.fee,
+    description: `Petugas ${exit_officer} verifikasi keluar kendaraan ${target.plate_number} (${formatVehicleType(target.vehicle_type)})`,
   });
-
-  if (isFirebaseConfigured && db) {
-    try {
-      await updateDoc(doc(db, 'parkings', id), {
-        status: 'EXITED',
-        exit_time: updated.exit_time,
-        exit_officer: exit_officer,
-      });
-    } catch (err) {
-      console.error('Firestore check-out update failed, updated locally:', err);
-    }
-  }
 
   return true;
 }
@@ -585,41 +591,76 @@ export async function emergencyPayAndExit(params: {
   const current = getLocalParkings();
   saveLocalParkings([emergencyRecord, ...current]);
 
-  // Simpan ke Server API Next.js
-  if (typeof window !== 'undefined') {
-    fetch('/api/parkings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(emergencyRecord),
-    }).catch(() => {});
-  }
-
-  addActivityLog({
-    officer_name: params.exit_officer,
-    action_type: 'EMERGENCY_EXIT',
-    plate_number: cleanPlate,
-    vehicle_type: params.vehicle_type,
-    amount: params.fee,
-    payment_method: method,
-    description: `Petugas ${params.exit_officer} tagih darurat di pintu keluar untuk ${cleanPlate} (${formatVehicleType(params.vehicle_type)}) - ${formatIDR(params.fee)} [${method}]`,
-  });
-
   if (isFirebaseConfigured && db) {
     try {
       await setDoc(doc(db, 'parkings', emergencyRecord.id), emergencyRecord);
     } catch (err) {
       console.error('Firestore emergency exit write failed:', err);
     }
+  } else if (typeof window !== 'undefined') {
+    fetch('/api/parkings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(emergencyRecord),
+    }).catch(() => {});
+    addActivityLog({
+      officer_name: params.exit_officer,
+      action_type: 'EMERGENCY_EXIT',
+      plate_number: cleanPlate,
+      vehicle_type: params.vehicle_type,
+      amount: params.fee,
+      payment_method: method,
+      description: `Petugas ${params.exit_officer} tagih darurat di pintu keluar untuk ${cleanPlate} (${formatVehicleType(params.vehicle_type)}) - ${formatIDR(params.fee)} [${method}]`,
+    });
   }
 
   return emergencyRecord;
 }
 
-// Real-time subscription untuk seluruh transaksi parkir
+// Real-time subscription KHUSUS per petugas check-in (hemat ~95% Firestore read)
+export function subscribeOfficerParkings(
+  officerName: string,
+  callback: (records: ParkingRecord[]) => void
+): () => void {
+  const filterOwn = (list: ParkingRecord[]) =>
+    list.filter((r) => r.entry_officer === officerName).sort((a, b) => b.entry_time - a.entry_time);
+
+  callback(filterOwn(getLocalParkings()));
+
+  if (isFirebaseConfigured && db) {
+    const q = query(collection(db, 'parkings'), where('entry_officer', '==', officerName));
+    const unsub = onSnapshot(q, (snapshot) => {
+      const records: ParkingRecord[] = [];
+      snapshot.forEach((docSnap) => {
+        records.push(docSnap.data() as ParkingRecord);
+      });
+      records.sort((a, b) => b.entry_time - a.entry_time);
+      callback(records);
+    });
+    return unsub;
+  }
+
+  return subscribeParkings((all) => callback(filterOwn(all)));
+}
+
+// Real-time subscription untuk seluruh transaksi parkir (Gate Keluar & Dashboard)
 export function subscribeParkings(callback: (records: ParkingRecord[]) => void): () => void {
+  if (isFirebaseConfigured && db) {
+    const q = query(collection(db, 'parkings'), orderBy('entry_time', 'desc'));
+    const unsub = onSnapshot(q, (snapshot) => {
+      const records: ParkingRecord[] = [];
+      snapshot.forEach(docSnap => {
+        records.push(docSnap.data() as ParkingRecord);
+      });
+      // Offline cache sudah ditangani Firestore IndexedDB; tidak menulis ribuan data ke localStorage 5MB
+      callback(records);
+    });
+    return unsub;
+  }
+
   callback(getLocalParkings());
 
-  // Ambil data terbaru dari server API & sync 2 arah otomatis
+  // Ambil data terbaru dari server API & sync 2 arah otomatis (mode lokal non-Firebase)
   const fetchFromServer = () => {
     if (typeof window !== 'undefined') {
       fetch('/api/parkings')
@@ -628,14 +669,12 @@ export function subscribeParkings(callback: (records: ParkingRecord[]) => void):
           if (Array.isArray(serverData)) {
             const localData = getLocalParkings();
 
-            // Gabungkan data lokal dan server agar data yang sudah pernah diinput tidak hilang
             const mergedMap = new Map<string, ParkingRecord>();
             serverData.forEach(r => mergedMap.set(r.id, r));
 
             localData.forEach(r => {
               if (!mergedMap.has(r.id)) {
                 mergedMap.set(r.id, r);
-                // Push data lokal lama ke server agar device lain bisa melihat
                 fetch('/api/parkings', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
@@ -645,28 +684,13 @@ export function subscribeParkings(callback: (records: ParkingRecord[]) => void):
             });
 
             const merged = Array.from(mergedMap.values()).sort((a, b) => b.entry_time - a.entry_time);
-            localStorage.setItem(LOCAL_STORAGE_PARKINGS, JSON.stringify(merged));
+            saveLocalParkings(merged);
             callback(merged);
           }
         })
         .catch(() => {});
     }
   };
-
-  if (isFirebaseConfigured && db) {
-    const q = query(collection(db, 'parkings'), orderBy('entry_time', 'desc'));
-    const unsub = onSnapshot(q, (snapshot) => {
-      const records: ParkingRecord[] = [];
-      snapshot.forEach(docSnap => {
-        records.push(docSnap.data() as ParkingRecord);
-      });
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(LOCAL_STORAGE_PARKINGS, JSON.stringify(records));
-      }
-      callback(records);
-    });
-    return unsub;
-  }
 
   fetchFromServer();
 
@@ -796,6 +820,52 @@ export function exportParkingsToCSV(records: ParkingRecord[], eventName = 'Event
    OFFICER ACTIVITY LOGS (LOG AKTIVITAS PETUGAS)
 ============================================================ */
 
+export function deriveActivityLogsFromParkings(records: ParkingRecord[]): ActivityLog[] {
+  const logs: ActivityLog[] = [];
+  for (const r of records) {
+    if (r.id.startsWith('prk_emg_')) {
+      logs.push({
+        id: 'log_emg_' + r.id,
+        timestamp: r.entry_time,
+        officer_name: r.exit_officer || r.entry_officer,
+        action_type: 'EMERGENCY_EXIT',
+        plate_number: r.plate_number,
+        vehicle_type: r.vehicle_type,
+        amount: r.fee,
+        payment_method: r.payment_method,
+        description: `Petugas ${r.exit_officer || r.entry_officer} tagih darurat di pintu keluar untuk ${r.plate_number} (${formatVehicleType(r.vehicle_type)}) - ${formatIDR(r.fee)} [${r.payment_method || 'CASH'}]`,
+      });
+    } else {
+      logs.push({
+        id: 'log_in_' + r.id,
+        timestamp: r.entry_time,
+        officer_name: r.entry_officer,
+        action_type: 'CHECK_IN',
+        plate_number: r.plate_number,
+        vehicle_type: r.vehicle_type,
+        amount: r.fee,
+        payment_method: r.payment_method,
+        description: `Petugas ${r.entry_officer} input kendaraan ${r.plate_number} (${formatVehicleType(r.vehicle_type)}) - ${formatIDR(r.fee)} [${r.payment_method || 'CASH'}]`,
+      });
+      if (r.status === 'EXITED' && r.exit_time) {
+        logs.push({
+          id: 'log_out_' + r.id,
+          timestamp: r.exit_time,
+          officer_name: r.exit_officer || 'Gate Keluar',
+          action_type: 'CHECK_OUT',
+          plate_number: r.plate_number,
+          vehicle_type: r.vehicle_type,
+          amount: r.fee,
+          payment_method: r.payment_method,
+          description: `Petugas ${r.exit_officer || 'Gate Keluar'} verifikasi keluar kendaraan ${r.plate_number} (${formatVehicleType(r.vehicle_type)})`,
+        });
+      }
+    }
+  }
+  logs.sort((a, b) => b.timestamp - a.timestamp);
+  return logs;
+}
+
 export function getLocalLogs(): ActivityLog[] {
   if (typeof window === 'undefined') return [];
   try {
@@ -808,7 +878,9 @@ export function getLocalLogs(): ActivityLog[] {
 
 export function saveLocalLogs(logs: ActivityLog[]) {
   if (typeof window === 'undefined') return;
-  localStorage.setItem(LOCAL_STORAGE_LOGS, JSON.stringify(logs.slice(0, 500))); // keep latest 500
+  try {
+    localStorage.setItem(LOCAL_STORAGE_LOGS, JSON.stringify(logs.slice(0, 200))); // keep latest 200
+  } catch {}
   notifyLocalChange();
 }
 
@@ -836,30 +908,30 @@ export async function addActivityLog(params: {
   const current = getLocalLogs();
   saveLocalLogs([newLog, ...current]);
 
-  if (typeof window !== 'undefined') {
-    fetch('/api/logs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newLog),
-    }).catch(() => {});
-  }
-
-  if (isFirebaseConfigured && db) {
+  if (!isFirebaseConfigured || !db) {
+    if (typeof window !== 'undefined') {
+      fetch('/api/logs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newLog),
+      }).catch(() => {});
+    }
+  } else if (params.action_type === 'LOGIN') {
+    // Hanya log LOGIN yang perlu disimpan ke Firestore (CHECK_IN/CHECK_OUT diturunkan dari data parkings agar hemat 50% write)
     try {
-      const firestoreData = {
+      await setDoc(doc(db, 'activity_logs', newLog.id), {
         id: newLog.id,
         timestamp: newLog.timestamp,
         officer_name: newLog.officer_name,
         action_type: newLog.action_type,
         description: newLog.description,
-        plate_number: newLog.plate_number || null,
-        vehicle_type: newLog.vehicle_type || null,
-        amount: newLog.amount || null,
-        payment_method: newLog.payment_method || null,
-      };
-      await setDoc(doc(db, 'activity_logs', newLog.id), firestoreData);
+        plate_number: null,
+        vehicle_type: null,
+        amount: null,
+        payment_method: null,
+      });
     } catch (err) {
-      console.warn('Firestore activity log write failed, saved locally:', err);
+      console.warn('Firestore login log write failed, saved locally:', err);
     }
   }
 
@@ -867,6 +939,18 @@ export async function addActivityLog(params: {
 }
 
 export function subscribeActivityLogs(callback: (logs: ActivityLog[]) => void): () => void {
+  if (isFirebaseConfigured && db) {
+    const q = query(collection(db, 'activity_logs'), orderBy('timestamp', 'desc'), limit(100));
+    const unsub = onSnapshot(q, (snapshot) => {
+      const logs: ActivityLog[] = [];
+      snapshot.forEach((docSnap) => {
+        logs.push(docSnap.data() as ActivityLog);
+      });
+      callback(logs);
+    });
+    return unsub;
+  }
+
   callback(getLocalLogs());
 
   const fetchFromServer = () => {
@@ -875,28 +959,13 @@ export function subscribeActivityLogs(callback: (logs: ActivityLog[]) => void): 
         .then(res => res.json())
         .then((serverLogs: ActivityLog[]) => {
           if (Array.isArray(serverLogs)) {
-            localStorage.setItem(LOCAL_STORAGE_LOGS, JSON.stringify(serverLogs));
+            saveLocalLogs(serverLogs);
             callback(serverLogs);
           }
         })
         .catch(() => {});
     }
   };
-
-  if (isFirebaseConfigured && db) {
-    const q = query(collection(db, 'activity_logs'), orderBy('timestamp', 'desc'));
-    const unsub = onSnapshot(q, (snapshot) => {
-      const logs: ActivityLog[] = [];
-      snapshot.forEach((docSnap) => {
-        logs.push(docSnap.data() as ActivityLog);
-      });
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(LOCAL_STORAGE_LOGS, JSON.stringify(logs));
-      }
-      callback(logs);
-    });
-    return unsub;
-  }
 
   fetchFromServer();
 

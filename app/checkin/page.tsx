@@ -1,13 +1,13 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useTransition, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useTransition, useMemo, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Navbar from '@/components/Navbar';
 import VisitorQrModal from '@/components/VisitorQrModal';
 import {
   getSession,
   subscribeSettings,
-  subscribeParkings,
+  subscribeOfficerParkings,
   createParkingRecord,
   formatIDR,
   formatDateTime,
@@ -101,13 +101,11 @@ function CheckinContent() {
     };
   }, []);
 
-  // Subscribe to parkings
+  // Subscribe to officer's own parkings only (hemat 95% Firestore reads & lebih cepat)
   useEffect(() => {
-    const unsubParkings = subscribeParkings((all) => {
-      if (user) {
-        const filtered = all.filter((r) => r.entry_officer === user.name);
-        setMyRecords(filtered);
-      }
+    if (!user) return;
+    const unsubParkings = subscribeOfficerParkings(user.name, (officerRecords) => {
+      setMyRecords(officerRecords);
     });
 
     return () => {
@@ -131,14 +129,19 @@ function CheckinContent() {
 
   const currentFee = getFeeForType(vehicleType);
 
-  // Personal metrics for the attendant
-  const myTotalCash = myRecords
-    .filter((r) => r.payment_method !== 'QRIS')
-    .reduce((acc, curr) => acc + (curr.fee || 0), 0);
-  const myTotalQris = myRecords
-    .filter((r) => r.payment_method === 'QRIS')
-    .reduce((acc, curr) => acc + (curr.fee || 0), 0);
-  const myTotalCount = myRecords.length;
+  // Personal metrics for the attendant (memoized)
+  const { myTotalCash, myTotalQris, myTotalCount } = useMemo(() => {
+    let cash = 0;
+    let qris = 0;
+    for (const r of myRecords) {
+      if (r.payment_method === 'QRIS') {
+        qris += r.fee || 0;
+      } else {
+        cash += r.fee || 0;
+      }
+    }
+    return { myTotalCash: cash, myTotalQris: qris, myTotalCount: myRecords.length };
+  }, [myRecords]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

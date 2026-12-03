@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import Navbar from '@/components/Navbar';
 import {
@@ -11,6 +11,7 @@ import {
   calculateSummaryStats,
   exportParkingsToCSV,
   subscribeActivityLogs,
+  deriveActivityLogsFromParkings,
   exportLogsToCSV,
   formatIDR,
   formatDateTime,
@@ -56,16 +57,18 @@ export default function DashboardPage() {
   // Tab navigation
   const [activeTab, setActiveTab] = useState<'overview' | 'transactions' | 'logs' | 'settings' | 'users'>('overview');
 
-  // Filter & Search Transaksi
+  // Filter & Search Transaksi + Pagination
   const [searchFilter, setSearchFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PARKED' | 'EXITED'>('ALL');
   const [typeFilter, setTypeFilter] = useState<'ALL' | VehicleType>('ALL');
   const [paymentFilter, setPaymentFilter] = useState<'ALL' | 'CASH' | 'QRIS'>('ALL');
+  const [visibleTxCount, setVisibleTxCount] = useState<number>(100);
 
-  // Filter & Search Logs
+  // Filter & Search Logs + Pagination
   const [logOfficerFilter, setLogOfficerFilter] = useState<string>('ALL');
   const [logActionFilter, setLogActionFilter] = useState<string>('ALL');
   const [logSearch, setLogSearch] = useState<string>('');
+  const [visibleLogCount, setVisibleLogCount] = useState<number>(100);
 
   // Dynamic fee form states
   const [eventNameInput, setEventNameInput] = useState('');
@@ -109,43 +112,72 @@ export default function DashboardPage() {
     };
   }, []);
 
-  const stats = calculateSummaryStats(records);
+  const stats = useMemo(() => calculateSummaryStats(records), [records]);
 
-  // Breakdown Uang per Petugas Masuk untuk rekonsiliasi kas
-  const officerBreakdown: Record<string, { count: number; total: number; cash: number; qris: number; mobil: number; motor: number; box: number }> = {};
-  for (const r of records) {
-    const officer = r.entry_officer || 'Tidak Diketahui';
-    if (!officerBreakdown[officer]) {
-      officerBreakdown[officer] = { count: 0, total: 0, cash: 0, qris: 0, mobil: 0, motor: 0, box: 0 };
+  // Breakdown Uang per Petugas Masuk untuk rekonsiliasi kas (memoized)
+  const officerBreakdown = useMemo(() => {
+    const map: Record<string, { count: number; total: number; cash: number; qris: number; mobil: number; motor: number; box: number }> = {};
+    for (const r of records) {
+      const officer = r.entry_officer || 'Tidak Diketahui';
+      if (!map[officer]) {
+        map[officer] = { count: 0, total: 0, cash: 0, qris: 0, mobil: 0, motor: 0, box: 0 };
+      }
+      const fee = r.fee || 0;
+      map[officer].count++;
+      map[officer].total += fee;
+      if (r.payment_method === 'QRIS') {
+        map[officer].qris += fee;
+      } else {
+        map[officer].cash += fee;
+      }
+      if (r.vehicle_type === 'mobil') map[officer].mobil++;
+      if (r.vehicle_type === 'motor') map[officer].motor++;
+      if (r.vehicle_type === 'box' || (r.vehicle_type as string) === 'foodtruck') map[officer].box++;
     }
-    const fee = r.fee || 0;
-    officerBreakdown[officer].count++;
-    officerBreakdown[officer].total += fee;
-    if (r.payment_method === 'QRIS') {
-      officerBreakdown[officer].qris += fee;
-    } else {
-      officerBreakdown[officer].cash += fee;
-    }
-    if (r.vehicle_type === 'mobil') officerBreakdown[officer].mobil++;
-    if (r.vehicle_type === 'motor') officerBreakdown[officer].motor++;
-    if (r.vehicle_type === 'box' || (r.vehicle_type as string) === 'foodtruck') officerBreakdown[officer].box++;
-  }
+    return map;
+  }, [records]);
 
-  // Filtered transactions
-  const filteredRecords = records.filter((r) => {
-    if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
-    if (typeFilter !== 'ALL' && r.vehicle_type !== typeFilter) return false;
-    if (paymentFilter !== 'ALL') {
-      const method = r.payment_method || 'CASH';
-      if (method !== paymentFilter) return false;
-    }
-    if (searchFilter) {
-      const q = searchFilter.trim().toUpperCase().replace(/\s+/g, '');
-      const plate = r.plate_number.replace(/\s+/g, '');
-      return plate.includes(q) || r.plate_numbers_only.includes(q) || r.entry_officer.toUpperCase().includes(q);
-    }
-    return true;
-  });
+  // Filtered transactions (memoized)
+  const filteredRecords = useMemo(() => {
+    return records.filter((r) => {
+      if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
+      if (typeFilter !== 'ALL' && r.vehicle_type !== typeFilter) return false;
+      if (paymentFilter !== 'ALL') {
+        const method = r.payment_method || 'CASH';
+        if (method !== paymentFilter) return false;
+      }
+      if (searchFilter) {
+        const q = searchFilter.trim().toUpperCase().replace(/\s+/g, '');
+        const plate = r.plate_number.replace(/\s+/g, '');
+        return plate.includes(q) || r.plate_numbers_only.includes(q) || r.entry_officer.toUpperCase().includes(q);
+      }
+      return true;
+    });
+  }, [records, statusFilter, typeFilter, paymentFilter, searchFilter]);
+
+  // Gabungkan log login/server dengan log transaksi yang diturunkan langsung dari parkings (hemat 50% write Firestore)
+  const mergedLogs = useMemo(() => {
+    const derived = deriveActivityLogsFromParkings(records);
+    const loginAndManualLogs = logs.filter((l) => l.action_type === 'LOGIN');
+    const combined = [...derived, ...loginAndManualLogs];
+    combined.sort((a, b) => b.timestamp - a.timestamp);
+    return combined;
+  }, [records, logs]);
+
+  const filteredLogs = useMemo(() => {
+    return mergedLogs.filter((log) => {
+      if (logOfficerFilter !== 'ALL' && log.officer_name !== logOfficerFilter) return false;
+      if (logActionFilter !== 'ALL' && log.action_type !== logActionFilter) return false;
+      if (logSearch) {
+        const q = logSearch.trim().toLowerCase();
+        const desc = log.description.toLowerCase();
+        const officer = log.officer_name.toLowerCase();
+        const plate = (log.plate_number || '').toLowerCase();
+        return desc.includes(q) || officer.includes(q) || plate.includes(q);
+      }
+      return true;
+    });
+  }, [mergedLogs, logOfficerFilter, logActionFilter, logSearch]);
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -244,7 +276,7 @@ export default function DashboardPage() {
             <Activity className="w-3.5 h-3.5" />
             <span>Log Aktivitas Petugas</span>
             <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-slate-950/60 text-slate-300">
-              {logs.length}
+              {mergedLogs.length}
             </span>
           </button>
           <button
@@ -505,7 +537,7 @@ export default function DashboardPage() {
                         </td>
                       </tr>
                     ) : (
-                      filteredRecords.map((r) => (
+                      filteredRecords.slice(0, visibleTxCount).map((r) => (
                         <tr key={r.id} className="hover:bg-slate-800/40 transition-colors">
                           <td className="py-3.5 px-4 font-bold text-white tracking-wider">
                             {r.plate_number}
@@ -567,6 +599,21 @@ export default function DashboardPage() {
                   </tbody>
                 </table>
               </div>
+
+              {filteredRecords.length > visibleTxCount && (
+                <div className="p-4 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400 bg-slate-950/60">
+                  <span>
+                    Menampilkan {Math.min(visibleTxCount, filteredRecords.length)} dari {filteredRecords.length} transaksi
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleTxCount((prev) => prev + 100)}
+                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold cursor-pointer"
+                  >
+                    Muat 100 Lagi
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -588,7 +635,7 @@ export default function DashboardPage() {
 
               <button
                 type="button"
-                onClick={() => exportLogsToCSV(logs, settings.event_name)}
+                onClick={() => exportLogsToCSV(mergedLogs, settings.event_name)}
                 className="py-2 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-2 border border-slate-700 active:scale-95 transition-all cursor-pointer shrink-0"
               >
                 <Download className="w-3.5 h-3.5 text-emerald-400" />
@@ -617,7 +664,7 @@ export default function DashboardPage() {
                   className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-300 focus:outline-none focus:border-emerald-500"
                 >
                   <option value="ALL">Semua Petugas</option>
-                  {Array.from(new Set(logs.map((l) => l.officer_name).concat(userList.map((u) => u.name)))).map((name) => (
+                  {Array.from(new Set(mergedLogs.map((l) => l.officer_name).concat(userList.map((u) => u.name)))).map((name) => (
                     <option key={name} value={name}>{name}</option>
                   ))}
                 </select>
@@ -658,40 +705,15 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {/* Log Feed List */}
+            {/* Log Feed List (Memoized + Paginated untuk 13k+ data) */}
             <div className="space-y-2">
-              {logs
-                .filter((log) => {
-                  if (logOfficerFilter !== 'ALL' && log.officer_name !== logOfficerFilter) return false;
-                  if (logActionFilter !== 'ALL' && log.action_type !== logActionFilter) return false;
-                  if (logSearch) {
-                    const q = logSearch.trim().toLowerCase();
-                    const desc = log.description.toLowerCase();
-                    const officer = log.officer_name.toLowerCase();
-                    const plate = (log.plate_number || '').toLowerCase();
-                    return desc.includes(q) || officer.includes(q) || plate.includes(q);
-                  }
-                  return true;
-                })
-                .length === 0 ? (
+              {filteredLogs.length === 0 ? (
                 <div className="bg-slate-900/60 border border-slate-800 rounded-3xl p-8 text-center text-slate-500 text-xs">
                   Belum ada log aktivitas yang sesuai dengan filter.
                 </div>
               ) : (
-                logs
-                  .filter((log) => {
-                    if (logOfficerFilter !== 'ALL' && log.officer_name !== logOfficerFilter) return false;
-                    if (logActionFilter !== 'ALL' && log.action_type !== logActionFilter) return false;
-                    if (logSearch) {
-                      const q = logSearch.trim().toLowerCase();
-                      const desc = log.description.toLowerCase();
-                      const officer = log.officer_name.toLowerCase();
-                      const plate = (log.plate_number || '').toLowerCase();
-                      return desc.includes(q) || officer.includes(q) || plate.includes(q);
-                    }
-                    return true;
-                  })
-                  .map((log) => {
+                <>
+                  {filteredLogs.slice(0, visibleLogCount).map((log) => {
                     let badgeClass = 'bg-slate-800 text-slate-300 border-slate-700';
                     let icon = <Activity className="w-3.5 h-3.5" />;
                     let label = 'Aktivitas';
@@ -770,7 +792,23 @@ export default function DashboardPage() {
                         )}
                       </div>
                     );
-                  })
+                  })}
+
+                  {filteredLogs.length > visibleLogCount && (
+                    <div className="p-4 rounded-2xl border border-slate-800 flex items-center justify-between text-xs text-slate-400 bg-slate-900">
+                      <span>
+                        Menampilkan {Math.min(visibleLogCount, filteredLogs.length)} dari {filteredLogs.length} log
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setVisibleLogCount((prev) => prev + 100)}
+                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold cursor-pointer"
+                      >
+                        Muat 100 Log Lagi
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>

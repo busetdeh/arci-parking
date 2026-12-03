@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useTransition, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useTransition, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import Navbar from '@/components/Navbar';
 import QrScannerModal from '@/components/QrScannerModal';
@@ -94,29 +94,32 @@ export default function CheckoutPage() {
     };
   }, []);
 
-  // Filter kendaraan yang masih aktif (PARKED)
-  const activeParked = records.filter(r => r.status === 'PARKED');
-  const alreadyExitedList = records.filter(r => r.status === 'EXITED');
+  // Filter kendaraan yang masih aktif (PARKED) & memoized untuk 13k+ data
+  const activeParked = useMemo(() => records.filter(r => r.status === 'PARKED'), [records]);
+  const alreadyExitedList = useMemo(() => records.filter(r => r.status === 'EXITED'), [records]);
 
   // Filter pencarian: cocokkan nopol lengkap ATAU digit angka saja
   const cleanSearch = searchQuery.trim().toUpperCase().replace(/\s+/g, '');
   const searchNumbers = searchQuery.replace(/\D/g, '');
 
-  const filteredVehicles = activeParked.filter(r => {
-    if (!cleanSearch) return true;
-    const plateClean = r.plate_number.replace(/\s+/g, '');
-    const matchesPlate = plateClean.includes(cleanSearch);
-    const matchesNumbers = searchNumbers ? r.plate_numbers_only.includes(searchNumbers) : false;
-    return matchesPlate || matchesNumbers;
-  });
+  const filteredVehicles = useMemo(() => {
+    if (!cleanSearch) return activeParked;
+    return activeParked.filter(r => {
+      const plateClean = r.plate_number.replace(/\s+/g, '');
+      const matchesPlate = plateClean.includes(cleanSearch);
+      const matchesNumbers = searchNumbers ? r.plate_numbers_only.includes(searchNumbers) : false;
+      return matchesPlate || matchesNumbers;
+    });
+  }, [activeParked, cleanSearch, searchNumbers]);
 
   // Cari apakah ada yang sudah pernah keluar dengan nopol yang sama
-  const matchedAlreadyExited = cleanSearch && filteredVehicles.length === 0
-    ? alreadyExitedList.find(r => {
-        const plateClean = r.plate_number.replace(/\s+/g, '');
-        return plateClean.includes(cleanSearch) || (searchNumbers && r.plate_numbers_only === searchNumbers);
-      })
-    : null;
+  const matchedAlreadyExited = useMemo(() => {
+    if (!cleanSearch || filteredVehicles.length > 0) return null;
+    return alreadyExitedList.find(r => {
+      const plateClean = r.plate_number.replace(/\s+/g, '');
+      return plateClean.includes(cleanSearch) || (searchNumbers && r.plate_numbers_only === searchNumbers);
+    }) || null;
+  }, [alreadyExitedList, cleanSearch, searchNumbers, filteredVehicles.length]);
 
   const handleCheckout = (record: ParkingRecord) => {
     startTransition(async () => {
