@@ -44,8 +44,30 @@ export const DEFAULT_SETTINGS: ParkingSettings = {
   bike_fee: 3000,
   box_fee: 25000,
   event_name: 'Konser Musik 2026',
-  updated_at: Date.now(),
+  updated_at: 1796264116929,
 };
+
+// Jadwal pengembalian tarif otomatis: 5 Desember 2026 pukul 01:00 WIB (+07:00)
+export const SCHEDULED_EVENT_SWITCH_AT = new Date('2026-12-05T01:00:00+07:00').getTime();
+export const SCHEDULED_EVENT_TARIFFS = {
+  car_fee: 20000,
+  bike_fee: 10000,
+  box_fee: 25000,
+};
+
+export function applyScheduledTariff(
+  settings: ParkingSettings,
+  now: number = Date.now()
+): ParkingSettings {
+  if (now >= SCHEDULED_EVENT_SWITCH_AT && (settings.updated_at || 0) < SCHEDULED_EVENT_SWITCH_AT) {
+    return {
+      ...settings,
+      ...SCHEDULED_EVENT_TARIFFS,
+      updated_at: SCHEDULED_EVENT_SWITCH_AT,
+    };
+  }
+  return settings;
+}
 
 const LOCAL_STORAGE_PARKINGS = 'event_parkings_v2';
 const LOCAL_STORAGE_SETTINGS = 'event_settings_v1';
@@ -227,12 +249,13 @@ export function clearSession() {
 ============================================================ */
 
 export function getLocalSettings(): ParkingSettings {
-  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
+  if (typeof window === 'undefined') return applyScheduledTariff(DEFAULT_SETTINGS);
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_SETTINGS);
-    return raw ? JSON.parse(raw) : DEFAULT_SETTINGS;
+    const parsed = raw ? (JSON.parse(raw) as ParkingSettings) : DEFAULT_SETTINGS;
+    return applyScheduledTariff(parsed);
   } catch {
-    return DEFAULT_SETTINGS;
+    return applyScheduledTariff(DEFAULT_SETTINGS);
   }
 }
 
@@ -266,7 +289,29 @@ export async function updateSettings(settings: Partial<ParkingSettings>): Promis
 }
 
 export function subscribeSettings(callback: (settings: ParkingSettings) => void): () => void {
-  // Callback pertama kali dengan nilai lokal
+  const syncAndEmit = (raw: ParkingSettings) => {
+    const resolved = applyScheduledTariff(raw);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(LOCAL_STORAGE_SETTINGS, JSON.stringify(resolved));
+    }
+    // Jika baru saja melewati jadwal 5 Des 01:00 WIB, persist idempoten ke Firestore & API
+    if (resolved.updated_at === SCHEDULED_EVENT_SWITCH_AT && (raw.updated_at || 0) < SCHEDULED_EVENT_SWITCH_AT) {
+      if (isFirebaseConfigured && db) {
+        setDoc(doc(db, 'settings', 'config'), resolved, { merge: true }).catch(() => {});
+      }
+      if (typeof window !== 'undefined') {
+        fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(resolved),
+        }).catch(() => {});
+      }
+    }
+    callback(resolved);
+    return resolved;
+  };
+
+  // Callback pertama kali dengan nilai lokal (sudah mengecek jadwal)
   const initial = getLocalSettings();
   callback(initial);
 
@@ -276,10 +321,10 @@ export function subscribeSettings(callback: (settings: ParkingSettings) => void)
       .then(res => res.json())
       .then((data: ParkingSettings) => {
         if (data && data.updated_at) {
+          const resolved = applyScheduledTariff(data);
           const current = getLocalSettings();
-          if (!current.updated_at || data.updated_at > current.updated_at) {
-            localStorage.setItem(LOCAL_STORAGE_SETTINGS, JSON.stringify(data));
-            callback(data);
+          if (!current.updated_at || resolved.updated_at > current.updated_at) {
+            syncAndEmit(resolved);
           }
         }
       })
@@ -305,10 +350,7 @@ export function subscribeSettings(callback: (settings: ParkingSettings) => void)
         (docSnap) => {
           if (docSnap.exists()) {
             const data = docSnap.data() as ParkingSettings;
-            if (typeof window !== 'undefined') {
-              localStorage.setItem(LOCAL_STORAGE_SETTINGS, JSON.stringify(data));
-            }
-            callback(data);
+            syncAndEmit(data);
           } else if (db) {
             setDoc(doc(db, 'settings', 'config'), initial);
           }
@@ -322,16 +364,41 @@ export function subscribeSettings(callback: (settings: ParkingSettings) => void)
     }
   }
 
+  // Pantau jadwal 5 Des 01:00 WIB (bekerja meski tab terbuka semalaman atau HP sempat sleep)
+  let scheduleFired = Date.now() >= SCHEDULED_EVENT_SWITCH_AT;
+  const checkScheduleTransition = () => {
+    if (!scheduleFired && Date.now() >= SCHEDULED_EVENT_SWITCH_AT) {
+      scheduleFired = true;
+      const currentRaw = (() => {
+        try {
+          const r = typeof window !== 'undefined' ? localStorage.getItem(LOCAL_STORAGE_SETTINGS) : null;
+          return r ? (JSON.parse(r) as ParkingSettings) : DEFAULT_SETTINGS;
+        } catch {
+          return DEFAULT_SETTINGS;
+        }
+      })();
+      syncAndEmit(currentRaw);
+    }
+  };
+
+  const scheduleInterval = typeof window !== 'undefined' && !scheduleFired
+    ? setInterval(checkScheduleTransition, 10000)
+    : null;
+
+  if (typeof document !== 'undefined' && !scheduleFired) {
+    document.addEventListener('visibilitychange', checkScheduleTransition);
+  }
+
   // Polling server API setiap 4 detik untuk perangkat yang offline / fallback multi-device
   const pollInterval = typeof window !== 'undefined' ? setInterval(() => {
     fetch('/api/settings')
       .then(res => res.json())
       .then((data: ParkingSettings) => {
         if (data && data.updated_at) {
+          const resolved = applyScheduledTariff(data);
           const current = getLocalSettings();
-          if (!current.updated_at || data.updated_at > current.updated_at) {
-            localStorage.setItem(LOCAL_STORAGE_SETTINGS, JSON.stringify(data));
-            callback(data);
+          if (!current.updated_at || resolved.updated_at > current.updated_at) {
+            syncAndEmit(resolved);
           }
         }
       })
@@ -340,7 +407,11 @@ export function subscribeSettings(callback: (settings: ParkingSettings) => void)
 
   return () => {
     if (unsubFirestore) unsubFirestore();
+    if (scheduleInterval) clearInterval(scheduleInterval);
     if (pollInterval) clearInterval(pollInterval);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', checkScheduleTransition);
+    }
     if (localBroadcast) localBroadcast.removeEventListener('message', handleLocal);
     if (typeof window !== 'undefined') {
       window.removeEventListener('parkir_local_sync', handleLocal);

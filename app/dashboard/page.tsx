@@ -16,6 +16,7 @@ import {
   formatDateTime,
   formatVehicleType,
   DEFAULT_SETTINGS,
+  SCHEDULED_EVENT_SWITCH_AT,
   getLocalUsers,
   saveLocalUsers,
 } from '@/lib/storage';
@@ -781,9 +782,26 @@ export default function DashboardPage() {
             <h3 className="text-base font-bold text-white mb-2 flex items-center gap-2">
               <Settings className="w-5 h-5 text-emerald-400" /> Pengaturan Tarif Flat Dinamis
             </h3>
-            <p className="text-xs text-slate-400 mb-6">
+            <p className="text-xs text-slate-400 mb-4">
               Perubahan tarif akan langsung berlaku secara *real-time* di seluruh HP petugas check-in.
             </p>
+
+            {/* Info Jadwal Otomatis 5 Des 2026 01:00 WIB */}
+            <div className="mb-5 p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-start gap-2.5">
+              <Clock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold text-amber-300">
+                  {Date.now() < SCHEDULED_EVENT_SWITCH_AT
+                    ? 'Jadwal Tarif Otomatis Aktif (5 Des 2026, 01:00 WIB)'
+                    : 'Jadwal Tarif Otomatis 5 Des 2026 (01:00 WIB) Telah Aktif'}
+                </div>
+                <p className="text-[11px] text-amber-200/80 mt-0.5">
+                  Mulai <strong>5 Des 2026 pukul 01:00 WIB</strong>, tarif otomatis berubah ke{' '}
+                  <strong>Mobil Rp 20.000</strong>, <strong>Motor Rp 10.000</strong>, dan{' '}
+                  <strong>Mobil Box / Food Truck Rp 25.000</strong>. Anda tetap bisa mengubah tarif kapan saja lewat tombol simpan di bawah.
+                </p>
+              </div>
+            </div>
 
             {settingsSaved && (
               <div className="mb-4 p-3 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-2">

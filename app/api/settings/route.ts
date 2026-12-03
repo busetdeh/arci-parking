@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import { ParkingSettings } from '@/lib/types';
-import { DEFAULT_SETTINGS } from '@/lib/storage';
+import { DEFAULT_SETTINGS, applyScheduledTariff } from '@/lib/storage';
 
 const settingsFilePath = path.join(process.cwd(), 'data', 'settings.json');
 
@@ -28,8 +28,12 @@ function writeSettings(data: ParkingSettings) {
 }
 
 export async function GET() {
-  const settings = readSettings();
-  return NextResponse.json(settings);
+  const current = readSettings();
+  const resolved = applyScheduledTariff(current);
+  if (resolved.updated_at !== current.updated_at) {
+    writeSettings(resolved);
+  }
+  return NextResponse.json(resolved);
 }
 
 export async function POST(req: Request) {
