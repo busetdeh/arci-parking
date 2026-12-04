@@ -334,8 +334,8 @@ function CheckinContent() {
                   <QrCode className="w-5 h-5" />
                 </div>
                 <div>
-                  <div className="font-bold text-white">QRIS ARCI POS Aktif</div>
-                  <div className="text-[10px] text-sky-300">NMID: ID1026555052715 &bull; {formatIDR(currentFee)}</div>
+                  <div className="font-bold text-white">QRIS OEMAH JUARE CCM Aktif</div>
+                  <div className="text-[10px] text-sky-300">NMID: ID1025464226709 &bull; {formatIDR(currentFee)}</div>
                 </div>
               </div>
               <button
@@ -565,8 +565,8 @@ function CheckinContent() {
             {/* QRIS Image Card */}
             <div className="bg-white p-3 rounded-2xl shadow-xl w-full flex flex-col items-center">
               <img
-                src="/qris.jpg"
-                alt="QRIS ARCI POS"
+                src="/qris.jpg?v=2"
+                alt="QRIS OEMAH JUARE CCM"
                 className="w-full max-w-[260px] h-auto object-contain rounded-xl"
               />
             </div>

@@ -378,7 +378,7 @@ export default function DashboardPage() {
                 </span>
               </h3>
               <p className="text-xs text-slate-400 mb-4">
-                <strong className="text-amber-300">Catatan:</strong> Petugas hanya menyetor <strong className="text-amber-300">Uang Fisik (Tunai)</strong>. Pembayaran QRIS langsung masuk ke rekening ARCI POS.
+                <strong className="text-amber-300">Catatan:</strong> Petugas hanya menyetor <strong className="text-amber-300">Uang Fisik (Tunai)</strong>. Pembayaran QRIS langsung masuk ke rekening OEMAH JUARE CCM.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">

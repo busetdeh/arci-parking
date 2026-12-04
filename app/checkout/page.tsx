@@ -629,14 +629,14 @@ export default function CheckoutPage() {
                 <div className="p-3 rounded-2xl bg-sky-950/50 border border-sky-500/40 flex flex-col items-center text-center animate-in fade-in duration-150">
                   <div className="flex items-center justify-between w-full mb-2">
                     <span className="text-xs font-bold text-sky-300 flex items-center gap-1.5">
-                      <QrCode className="w-4 h-4" /> QRIS ARCI POS
+                      <QrCode className="w-4 h-4" /> QRIS OEMAH JUARE CCM
                     </span>
                     <span className="text-xs font-black text-white">
                       Tagihan: {formatIDR(getEmergencyFee(emergencyType))}
                     </span>
                   </div>
                   <div className="bg-white p-2 rounded-xl shadow-lg">
-                    <img src="/qris.jpg" alt="QRIS" className="w-40 h-auto rounded-lg object-contain" />
+                    <img src="/qris.jpg?v=2" alt="QRIS OEMAH JUARE CCM" className="w-40 h-auto rounded-lg object-contain" />
                   </div>
                   <p className="text-[10px] text-sky-200/80 mt-2">
                     Arahkan layar HP ke pengendara untuk di-scan via GoPay, BCA, OVO, Dana, dll.
